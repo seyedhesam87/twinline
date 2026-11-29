@@ -13,6 +13,7 @@ struct PairView: View {
             Image(systemName: "link.circle.fill")
                 .font(.system(size: 56))
                 .foregroundStyle(.tint)
+                .symbolEffect(.pulse, options: .repeating)
             Text("Pair with your Android phone")
                 .font(.title.bold())
                 .multilineTextAlignment(.center)
@@ -26,10 +27,13 @@ struct PairView: View {
                 Text("That is not a TwinLine pairing code. Try again.")
                     .foregroundStyle(.red)
                     .multilineTextAlignment(.center)
+                    .transition(.scale.combined(with: .opacity))
             }
             Spacer(minLength: 0)
         }
         .padding(24)
+        .animation(.spring(duration: 0.4, bounce: 0.25), value: failed)
+        .sensoryFeedback(.error, trigger: failed) { _, new in new }
         .task {
             if camera == .notDetermined {
                 let granted = await AVCaptureDevice.requestAccess(for: .video)

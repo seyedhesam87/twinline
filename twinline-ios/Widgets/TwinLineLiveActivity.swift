@@ -6,46 +6,91 @@ private let accent = Color(red: 0.06, green: 0.46, blue: 0.43)
 
 private extension TwinLineAttributes.ContentState {
     var inCall: Bool { callState != nil }
+    var showsCode: Bool { !inCall && code != nil }
 
-    var symbol: String {
-        switch callState ?? "" {
-        case "ringing":
-            return "phone.arrow.down.left"
-        case "active":
-            return "phone.fill"
-        default:
-            if !linked { return "antenna.radiowaves.left.and.right.slash" }
-            return code == nil ? "link" : "key.fill"
+    var batterySymbol: String {
+        let level = battery ?? 0
+        if charging { return "battery.100.bolt" }
+        switch level {
+        case ..<13: return "battery.0"
+        case ..<38: return "battery.25"
+        case ..<63: return "battery.50"
+        case ..<88: return "battery.75"
+        default: return "battery.100"
         }
     }
 
-    /// The big line: who is calling, the code, or the phone's name.
+    var batteryColor: Color {
+        if charging { return .green }
+        if let battery, battery <= 15 { return .red }
+        return .primary
+    }
+
+    /// The line shown in the middle while there is a call or a code.
     var headline: String {
         if inCall {
             let title = callTitle ?? ""
             return title.isEmpty ? "-" : title
         }
-        if let code { return code }
-        return device
+        return code ?? device
     }
-
-    var showsCode: Bool { !inCall && code != nil }
 
     var detail: Text {
         switch callState ?? "" {
-        case "ringing":
-            return Text("Incoming call")
-        case "active":
-            return Text("On a call")
+        case "ringing": return Text("Incoming call")
+        case "active": return Text("On a call")
         default:
             if !linked { return Text("Out of reach") }
             if code != nil { return Text(verbatim: codeFrom ?? "") }
             return Text("Linked")
         }
     }
+}
 
-    var headlineFont: Font {
-        showsCode ? Font.system(.title2, design: .monospaced).bold() : Font.headline
+private struct BatteryBadge: View {
+    let state: TwinLineAttributes.ContentState
+    var showsText = true
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: state.linked ? state.batterySymbol : "antenna.radiowaves.left.and.right.slash")
+                .foregroundStyle(state.linked ? state.batteryColor : .secondary)
+            if showsText, state.linked, let battery = state.battery {
+                Text("\(battery)")
+                    .font(.system(.caption, design: .rounded).weight(.semibold))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+            }
+        }
+    }
+}
+
+private struct SignalBars: View {
+    let sim: TwinLineAttributes.SimSignal
+
+    var body: some View {
+        Image(systemName: sim.inService ? "cellularbars" : "cellularbars", variableValue: sim.inService ? Double(sim.level) / 4 : 0)
+            .symbolRenderingMode(.hierarchical)
+            .foregroundStyle(sim.inService ? Color.primary : Color.secondary)
+            .contentTransition(.symbolEffect(.replace))
+    }
+}
+
+private struct SimRow: View {
+    let sim: TwinLineAttributes.SimSignal
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("SIM \(sim.slot + 1)")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(accent)
+            SignalBars(sim: sim)
+                .font(.caption)
+            Text(sim.inService ? (sim.carrier.isEmpty ? " " : sim.carrier) : String(localized: "No service"))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
     }
 }
 
@@ -56,7 +101,7 @@ private struct CallTimer: View {
         Text(timerInterval: start...Date.distantFuture, countsDown: false)
             .monospacedDigit()
             .multilineTextAlignment(.trailing)
-            .frame(width: 64, alignment: .trailing)
+            .frame(width: 56, alignment: .trailing)
     }
 }
 
@@ -64,25 +109,45 @@ private struct LockScreenView: View {
     let state: TwinLineAttributes.ContentState
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: state.symbol)
-                .font(.title2)
-                .foregroundStyle(accent)
-                .frame(width: 32)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(state.headline)
-                    .font(state.headlineFont)
-                    .lineLimit(1)
-                state.detail
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                BatteryBadge(state: state)
+                    .font(.headline)
+                Spacer()
+                ForEach(state.sims, id: \.slot) { sim in
+                    HStack(spacing: 3) {
+                        Text("\(sim.slot + 1)")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(accent)
+                        SignalBars(sim: sim)
+                    }
+                }
             }
-            Spacer()
-            if state.callState == "active", let start = state.callStart {
-                CallTimer(start: start)
+            if state.inCall || state.showsCode {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(state.headline)
+                            .font(state.showsCode ? Font.system(.title2, design: .monospaced).bold() : Font.title3.weight(.semibold))
+                            .lineLimit(1)
+                        state.detail
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if state.callState == "active", let start = state.callStart {
+                        CallTimer(start: start).font(.title3)
+                    }
+                }
+            } else {
+                HStack(spacing: 6) {
+                    Text(state.device).font(.subheadline).lineLimit(1)
+                    Text("·").foregroundStyle(.secondary)
+                    state.detail.font(.subheadline).foregroundStyle(.secondary)
+                }
             }
         }
         .padding()
+        .animation(.smooth, value: state)
     }
 }
 
@@ -91,15 +156,15 @@ private struct CompactTrailing: View {
 
     var body: some View {
         if state.callState == "active", let start = state.callStart {
-            CallTimer(start: start)
-                .font(.caption)
-                .frame(width: 48)
+            CallTimer(start: start).font(.caption).frame(width: 46)
         } else if state.callState == "ringing" {
-            Image(systemName: "bell.fill")
-                .foregroundStyle(accent)
+            Image(systemName: "phone.arrow.down.left.fill").foregroundStyle(.green)
         } else if let code = state.code {
-            Text(code)
-                .font(Font.system(.caption, design: .monospaced).bold())
+            Text(code).font(Font.system(.caption, design: .monospaced).bold())
+        } else {
+            HStack(spacing: 2) {
+                ForEach(state.sims.prefix(2), id: \.slot) { SignalBars(sim: $0).font(.caption2) }
+            }
         }
     }
 }
@@ -109,35 +174,44 @@ struct TwinLineLiveActivity: Widget {
         ActivityConfiguration(for: TwinLineAttributes.self) { context in
             LockScreenView(state: context.state)
         } dynamicIsland: { context in
-            DynamicIsland {
+            let state = context.state
+            return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Image(systemName: context.state.symbol)
-                        .font(.title2)
-                        .foregroundStyle(accent)
+                    BatteryBadge(state: state).font(.title3)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    if context.state.callState == "active", let start = context.state.callStart {
-                        CallTimer(start: start)
+                    if state.callState == "active", let start = state.callStart {
+                        CallTimer(start: start).font(.title3)
+                    } else {
+                        Text(state.device).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    Text(context.state.headline)
-                        .font(context.state.headlineFont)
-                        .lineLimit(1)
+                    if state.inCall || state.showsCode {
+                        Text(state.headline)
+                            .font(state.showsCode ? Font.system(.title2, design: .monospaced).bold() : Font.headline)
+                            .lineLimit(1)
+                    }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    context.state.detail
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    VStack(spacing: 6) {
+                        if state.inCall || state.showsCode {
+                            state.detail.font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        HStack(spacing: 16) {
+                            if state.sims.isEmpty {
+                                state.detail.font(.caption).foregroundStyle(.secondary)
+                            }
+                            ForEach(state.sims, id: \.slot) { SimRow(sim: $0) }
+                        }
+                    }
                 }
             } compactLeading: {
-                Image(systemName: context.state.symbol)
-                    .foregroundStyle(accent)
+                BatteryBadge(state: state)
             } compactTrailing: {
-                CompactTrailing(state: context.state)
+                CompactTrailing(state: state)
             } minimal: {
-                Image(systemName: context.state.symbol)
-                    .foregroundStyle(accent)
+                BatteryBadge(state: state, showsText: false)
             }
             .keylineTint(accent)
         }

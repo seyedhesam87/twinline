@@ -38,6 +38,7 @@ targets:
           UIApplicationSupportsMultipleScenes: false
         UIBackgroundModes:
           - bluetooth-central
+          - voip
         NSSupportsLiveActivities: true
         NSBluetoothAlwaysUsageDescription: TwinLine uses Bluetooth to talk to your Android phone.
         NSCameraUsageDescription: TwinLine uses the camera only to scan the pairing code.

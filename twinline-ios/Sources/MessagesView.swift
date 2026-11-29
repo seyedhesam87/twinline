@@ -24,8 +24,10 @@ struct MessagesView: View {
                         }
                     }
                     .listStyle(.plain)
+                    .animation(.smooth, value: conversations.map(\.id))
                 }
             }
+            .animation(.smooth, value: conversations.isEmpty)
             .navigationTitle("Messages")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -107,6 +109,9 @@ struct ThreadView: View {
     let addr: String
     @State private var text = ""
     @State private var chosenSim: Int?
+    @State private var sendTick = 0
+
+    private var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         let items = model.messages(for: addr)
@@ -116,13 +121,21 @@ struct ThreadView: View {
                     ForEach(items) { sms in
                         Bubble(sms: sms, failed: model.failedMessageIDs.contains(sms.id))
                             .id(sms.id)
+                            .transition(.asymmetric(
+                                insertion: .scale(scale: 0.8, anchor: sms.incoming ? .bottomLeading : .bottomTrailing)
+                                    .combined(with: .opacity).combined(with: .move(edge: .bottom)),
+                                removal: .opacity))
                     }
                 }
+                .animation(.spring(duration: 0.4, bounce: 0.25), value: items.map(\.id))
                 .padding(.horizontal)
                 .padding(.vertical, 8)
             }
             .onAppear { DispatchQueue.main.async { scrollToEnd(proxy) } }
-            .onChange(of: items.count) { _, _ in scrollToEnd(proxy) }
+            .onChange(of: items.count) { _, _ in
+                withAnimation(.smooth) { scrollToEnd(proxy) }
+            }
+            .scrollDismissesKeyboard(.interactively)
         }
         .navigationTitle(model.title(forAddress: addr))
         .navigationBarTitleDisplayMode(.inline)
@@ -152,8 +165,11 @@ struct ThreadView: View {
                 .textFieldStyle(.roundedBorder)
             Button { send() } label: {
                 Image(systemName: "arrow.up.circle.fill").font(.title)
+                    .symbolEffect(.bounce, value: sendTick)
             }
             .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .animation(.smooth, value: canSend)
+            .sensoryFeedback(.impact(weight: .light), trigger: sendTick)
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
@@ -163,6 +179,7 @@ struct ThreadView: View {
     private func send() {
         model.sendSms(to: addr, body: text, sub: chosenSim ?? model.defaultSim)
         text = ""
+        sendTick += 1
     }
 
     private func scrollToEnd(_ proxy: ScrollViewProxy) {
@@ -174,6 +191,7 @@ struct ThreadView: View {
 struct Bubble: View {
     let sms: Sms
     let failed: Bool
+    @State private var copied = false
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 4) {
@@ -187,9 +205,18 @@ struct Bubble: View {
                 if let code = sms.otp {
                     Button {
                         UIPasteboard.general.string = code
+                        withAnimation(.spring(duration: 0.3)) { copied = true }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                            withAnimation(.spring(duration: 0.3)) { copied = false }
+                        }
                     } label: {
-                        Label("Copy code \(code)", systemImage: "doc.on.doc")
+                        if copied {
+                            Label("Copied", systemImage: "checkmark")
+                        } else {
+                            Label("Copy code \(code)", systemImage: "doc.on.doc")
+                        }
                     }
+                    .sensoryFeedback(.success, trigger: copied) { _, new in new }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .tint(sms.incoming ? Color.accentColor : Color.white)

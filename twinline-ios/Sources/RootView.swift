@@ -12,6 +12,7 @@ struct RootView: View {
             }
         }
         .tint(Color(red: 0.06, green: 0.46, blue: 0.43))
+        .animation(.smooth(duration: 0.4), value: model.pairing == nil)
         .alert("Something went wrong", isPresented: errorShown) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -28,6 +29,8 @@ struct RootView: View {
 }
 
 struct MainTabs: View {
+    @Environment(AppModel.self) private var model
+
     var body: some View {
         TabView {
             MessagesView()
@@ -42,6 +45,8 @@ struct MainTabs: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             StatusStrip()
         }
+        .sensoryFeedback(.success, trigger: model.link == .linked)
+        .transition(.opacity.combined(with: .scale(scale: 0.98)))
     }
 }
 
@@ -50,15 +55,23 @@ struct StatusStrip: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if let text = message {
-            Text(text)
+        VStack(spacing: 0) {
+            if let text = message {
+                HStack(spacing: 6) {
+                    Image(systemName: model.link == .connecting ? "antenna.radiowaves.left.and.right" : "antenna.radiowaves.left.and.right.slash")
+                        .symbolEffect(.variableColor.iterative, isActive: model.link == .connecting || model.link == .scanning)
+                    Text(text)
+                        .multilineTextAlignment(.center)
+                }
                 .font(.footnote)
-                .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
                 .padding(.horizontal, 12)
                 .background(.thinMaterial)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
         }
+        .animation(.spring(duration: 0.45, bounce: 0.2), value: message == nil)
     }
 
     private var message: LocalizedStringKey? {

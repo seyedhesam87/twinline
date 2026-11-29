@@ -49,7 +49,7 @@
 
 "Dynamic Island" = "داینامیک آیلند";
 "Show on Dynamic Island and Lock Screen" = "نمایش در داینامیک آیلند و صفحه قفل";
-"Shows the link, calls and the latest code. Only iPhone 14 Pro and later have a Dynamic Island; other iPhones show it on the Lock Screen. It starts when you open the app while the phones are linked." = "وضعیت اتصال، تماس‌ها و آخرین کد را نشان می‌دهد. داینامیک آیلند فقط روی آیفون ۱۴ پرو و جدیدتر هست؛ بقیه آیفون‌ها آن را در صفحه قفل نشان می‌دهند. وقتی برنامه را باز می‌کنی و دو گوشی وصل‌اند شروع می‌شود.";
+"Shows the Android battery, signal of both SIMs, calls and the latest code. Only iPhone 14 Pro and later have a Dynamic Island; other iPhones show it on the Lock Screen. It starts when you open the app while the phones are linked." = "شارژ باتری اندروید، آنتن هر دو سیم‌کارت، تماس‌ها و آخرین کد را نشان می‌دهد. داینامیک آیلند فقط روی آیفون ۱۴ پرو و جدیدتر هست؛ بقیه آیفون‌ها آن را در صفحه قفل نشان می‌دهند. وقتی برنامه را باز می‌کنی و دو گوشی وصل‌اند شروع می‌شود.";
 "Live Activities are turned off for TwinLine in iOS Settings." = "فعالیت‌های زنده برای این برنامه در تنظیمات iOS خاموش است.";
 
 "Call audio stays on the other phone. To talk, connect a Bluetooth headset to the Android phone." = "صدای تماس روی گوشی دیگر می‌ماند. برای صحبت، یک هدست بلوتوثی را به گوشی اندروید وصل کن.";
@@ -59,4 +59,12 @@
 "Incoming call" = "تماس ورودی";
 "You can't reply to this sender." = "نمی‌توانی به این فرستنده پاسخ بدهی.";
 "The call could not be placed." = "تماس برقرار نشد.";
-"The call could not be started. Finish your current call first." = "تماس شروع نشد. اول تماس فعلی را تمام کن.";
+
+"No service" = "بدون آنتن";
+"The iPhone refused to show the incoming call." = "آیفون نمایش تماس ورودی را رد کرد.";
+"The call could not be started." = "تماس شروع نشد.";
+"Diagnostics" = "عیب‌یابی";
+"Last call event from Android" = "آخرین رویداد تماس از اندروید";
+"Last iPhone call result" = "آخرین نتیجه تماس آیفون";
+"Android battery" = "باتری اندروید";
+"Copied" = "کپی شد";

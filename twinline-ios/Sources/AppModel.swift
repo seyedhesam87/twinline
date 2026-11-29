@@ -40,6 +40,11 @@ final class AppModel {
     var liveActivityEnabled: Bool = true
     var failedMessageIDs: Set<String> = []
     var errorMessage: String?
+    var battery: Int?
+    var charging = false
+    var simSignals: [TwinLineAttributes.SimSignal] = []
+    var lastCallEvent = "-"
+    var lastCallKitResult = "-"
 
     @ObservationIgnored private let ble = BLEClient()
     @ObservationIgnored private let callManager = CallManager()
@@ -90,6 +95,7 @@ final class AppModel {
         callManager.onEnd = { [weak self] in self?.ble.send(["t": "hangup"]) }
         callManager.onDial = { [weak self] number in self?.sendDial(number) }
         callManager.onFailure = { [weak self] text in self?.errorMessage = text }
+        callManager.onReport = { [weak self] text in self?.lastCallKitResult = text }
     }
 
     // MARK: App lifecycle (called from the scene phase)
@@ -134,6 +140,9 @@ final class AppModel {
         contactIndex = [:]
         activeCall = nil
         lastCode = nil
+        battery = nil
+        charging = false
+        simSignals = []
     }
 
     // MARK: Settings
@@ -157,6 +166,7 @@ final class AppModel {
         ble.send(["t": "get_sims"])
         syncSms()
         ble.send(["t": "get_contacts"])
+        ble.send(["t": "get_status"])
     }
 
     private func syncSms() {
@@ -203,6 +213,8 @@ final class AppModel {
                 setDefaultSim(-1)
             }
             scheduleSave()
+        case "status":
+            handleStatus(message)
         case "call":
             handleCall(message)
         case "result":
@@ -275,9 +287,25 @@ final class AppModel {
         }
     }
 
+    private func handleStatus(_ message: [String: Any]) {
+        battery = (message["battery"] as? NSNumber)?.intValue
+        charging = (message["charging"] as? Bool) ?? false
+        let items = (message["sims"] as? [[String: Any]]) ?? []
+        simSignals = items.map {
+            TwinLineAttributes.SimSignal(
+                slot: ($0["slot"] as? NSNumber)?.intValue ?? 0,
+                level: min(4, max(0, ($0["level"] as? NSNumber)?.intValue ?? 0)),
+                carrier: ($0["carrier"] as? String) ?? "",
+                inService: ($0["service"] as? Bool) ?? true
+            )
+        }
+        refreshActivity()
+    }
+
     private func handleCall(_ message: [String: Any]) {
         let state = (message["state"] as? String) ?? ""
         let number = message["number"] as? String
+        lastCallEvent = state + " " + (number ?? "-")
         let ts = (message["ts"] as? NSNumber)?.int64Value ?? Self.nowMs()
 
         switch state {
@@ -311,7 +339,7 @@ final class AppModel {
                     ts: ts,
                     connectedAt: Date()
                 )
-                        } else if var call = activeCall {
+            } else if var call = activeCall {
                 call.answered = true
                 call.connectedAt = call.connectedAt ?? Date()
                 activeCall = call
@@ -475,6 +503,9 @@ final class AppModel {
         let state = TwinLineAttributes.ContentState(
             linked: link == .linked,
             device: androidName ?? pairing?.androidName ?? "Android",
+            battery: battery,
+            charging: charging,
+            sims: simSignals,
             callState: callState,
             callTitle: callTitle,
             callStart: callStart,

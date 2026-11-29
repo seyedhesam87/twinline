@@ -4,9 +4,21 @@ import Foundation
 /// Shared by the app and the widget extension that draws the Live Activity
 /// (Dynamic Island and Lock Screen).
 struct TwinLineAttributes: ActivityAttributes {
+    struct SimSignal: Codable, Hashable {
+        var slot: Int
+        /// 0...4
+        var level: Int
+        var carrier: String
+        var inService: Bool
+    }
+
     struct ContentState: Codable, Hashable {
         var linked: Bool
         var device: String
+        /// Battery percentage of the Android phone, nil when unknown.
+        var battery: Int?
+        var charging: Bool
+        var sims: [SimSignal]
         /// "ringing" or "active"; nil when there is no call.
         var callState: String?
         var callTitle: String?

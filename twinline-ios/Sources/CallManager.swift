@@ -18,6 +18,8 @@ final class CallManager: NSObject, CXProviderDelegate {
     var onEnd: (() -> Void)?
     var onDial: ((String) -> Void)?
     var onFailure: ((String) -> Void)?
+    /// Reports what CallKit answered, for the diagnostics screen.
+    var onReport: ((String) -> Void)?
 
     private let provider: CXProvider
     private let controller = CXCallController()
@@ -62,7 +64,17 @@ final class CallManager: NSObject, CXProviderDelegate {
         callID = id
         phase = .incoming
         provider.reportNewIncomingCall(with: id, update: update) { [weak self] error in
-            if error != nil { self?.clear() }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let error {
+                    let ns = error as NSError
+                    self.onReport?("incoming failed: \(ns.domain) \(ns.code)")
+                    self.onFailure?(String(localized: "The iPhone refused to show the incoming call.") + " (\(ns.code))")
+                    self.clear()
+                } else {
+                    self.onReport?("incoming shown")
+                }
+            }
         }
     }
 
@@ -103,9 +115,14 @@ final class CallManager: NSObject, CXProviderDelegate {
         let action = CXStartCallAction(call: UUID(), handle: CXHandle(type: .phoneNumber, value: number))
         action.isVideo = false
         controller.request(CXTransaction(action: action)) { [weak self] error in
-            guard error != nil else { return }
             DispatchQueue.main.async {
-                self?.onFailure?(String(localized: "The call could not be started. Finish your current call first."))
+                guard let error else {
+                    self?.onReport?("outgoing accepted")
+                    return
+                }
+                let ns = error as NSError
+                self?.onReport?("outgoing failed: \(ns.domain) \(ns.code)")
+                self?.onFailure?(String(localized: "The call could not be started.") + " (\(ns.code))")
             }
         }
     }

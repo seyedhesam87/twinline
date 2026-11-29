@@ -16,6 +16,12 @@ struct SettingsView: View {
                             Text(phone)
                         }
                     }
+                    if let battery = model.battery {
+                        LabeledContent("Android battery") {
+                            Text("\(battery)%" + (model.charging ? " ⚡" : ""))
+                                .contentTransition(.numericText())
+                        }
+                    }
                     Button("Sync now") { model.syncAll() }
                         .disabled(model.link != .linked)
                 }
@@ -37,10 +43,15 @@ struct SettingsView: View {
                     Text("Dynamic Island")
                 } footer: {
                     if model.liveActivitiesAllowed {
-                        Text("Shows the link, calls and the latest code. Only iPhone 14 Pro and later have a Dynamic Island; other iPhones show it on the Lock Screen. It starts when you open the app while the phones are linked.")
+                        Text("Shows the Android battery, signal of both SIMs, calls and the latest code. Only iPhone 14 Pro and later have a Dynamic Island; other iPhones show it on the Lock Screen. It starts when you open the app while the phones are linked.")
                     } else {
                         Text("Live Activities are turned off for TwinLine in iOS Settings.")
                     }
+                }
+
+                Section("Diagnostics") {
+                    LabeledContent("Last call event from Android") { Text(model.lastCallEvent).font(.footnote) }
+                    LabeledContent("Last iPhone call result") { Text(model.lastCallKitResult).font(.footnote) }
                 }
 
                 Section {
