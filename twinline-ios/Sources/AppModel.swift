@@ -311,9 +311,11 @@ final class AppModel {
                     ts: ts,
                     connectedAt: Date()
                 )
-            } else {
-                activeCall?.answered = true
-                activeCall?.connectedAt = activeCall?.connectedAt ?? Date()
+                        } else if var call = activeCall {
+                call.answered = true
+                call.connectedAt = call.connectedAt ?? Date()
+                activeCall = call
+            }
             }
             callManager.reportActive()
             refreshActivity()
