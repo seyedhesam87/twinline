@@ -22,6 +22,7 @@ final class BLEClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     var onLinked: ((String?) -> Void)?
     var onUnlinked: (() -> Void)?
     var onMessage: (([String: Any]) -> Void)?
+    var onAudio: ((Data) -> Void)?
 
     private(set) var isLinked = false
 
@@ -37,7 +38,6 @@ final class BLEClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     private var ignored: [UUID: Date] = [:]
     private var watchdog: DispatchWorkItem?
     private var writeQueue: [Data] = []
-    private var writing = false
     private let reader = FrameReader()
 
     override init() {
@@ -110,7 +110,6 @@ final class BLEClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         rx = nil
         tx = nil
         writeQueue.removeAll()
-        writing = false
         reader.reset()
     }
 
@@ -226,12 +225,7 @@ final class BLEClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         reader.feed(data)
     }
 
-    func peripheral(_ p: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
-        writing = false
-        if error != nil {
-            failCurrent()
-            return
-        }
+    func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
         pumpWrites()
     }
 
@@ -267,9 +261,19 @@ final class BLEClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
                 onMessage?(object)
             }
 
+        case Wire.frameAudio:
+            guard isLinked, let session, let plain = session.open(body) else { return failCurrent() }
+            onAudio?(plain)
+
         default:
             failCurrent()
         }
+    }
+
+    /// Call audio. Dropped when the radio is behind, so the delay never grows.
+    func sendAudio(_ data: Data) {
+        guard isLinked, writeQueue.count < 40, let session, let sealed = session.seal(data) else { return }
+        write(Framing.encode(type: Wire.frameAudio, body: sealed))
     }
 
     private func sendRaw(_ object: [String: Any]) {
@@ -285,8 +289,8 @@ final class BLEClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
 
     private func write(_ frame: Data) {
         guard let p = peripheral, rx != nil else { return }
-        // Stay within one ATT packet: longer "with response" writes would need prepared writes,
-        // which the Android side does not handle.
+        // Stay within one ATT packet. Writes go without response (flow controlled by
+        // peripheralIsReady), because one acknowledged write per radio event is too slow for audio.
         let chunk = max(20, p.maximumWriteValueLength(for: .withoutResponse))
         var offset = 0
         while offset < frame.count {
@@ -298,8 +302,9 @@ final class BLEClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     }
 
     private func pumpWrites() {
-        guard !writing, let p = peripheral, let rx, !writeQueue.isEmpty else { return }
-        writing = true
-        p.writeValue(writeQueue.removeFirst(), for: rx, type: .withResponse)
+        guard let p = peripheral, let rx else { return }
+        while !writeQueue.isEmpty, p.canSendWriteWithoutResponse {
+            p.writeValue(writeQueue.removeFirst(), for: rx, type: .withoutResponse)
+        }
     }
 }

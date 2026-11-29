@@ -78,6 +78,7 @@ private struct SignalBars: View {
 
 private struct SimRow: View {
     let sim: TwinLineAttributes.SimSignal
+    var showCarrier = true
 
     var body: some View {
         HStack(spacing: 6) {
@@ -86,10 +87,12 @@ private struct SimRow: View {
                 .foregroundStyle(accent)
             SignalBars(sim: sim)
                 .font(.caption)
-            Text(sim.inService ? (sim.carrier.isEmpty ? " " : sim.carrier) : String(localized: "No service"))
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            if showCarrier || !sim.inService {
+                Text(sim.inService ? (sim.carrier.isEmpty ? " " : sim.carrier) : String(localized: "No service"))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         }
     }
 }
@@ -111,10 +114,10 @@ private struct LockScreenView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                BatteryBadge(state: state)
-                    .font(.headline)
+                if state.showBattery { BatteryBadge(state: state).font(.headline) }
+                if state.showDevice { Text(state.device).font(.subheadline).lineLimit(1) }
                 Spacer()
-                ForEach(state.sims, id: \.slot) { sim in
+                ForEach(state.showSignal ? state.sims : [], id: \.slot) { sim in
                     HStack(spacing: 3) {
                         Text("\(sim.slot + 1)")
                             .font(.caption2.weight(.bold))
@@ -140,9 +143,12 @@ private struct LockScreenView: View {
                 }
             } else {
                 HStack(spacing: 6) {
-                    Text(state.device).font(.subheadline).lineLimit(1)
-                    Text("·").foregroundStyle(.secondary)
                     state.detail.font(.subheadline).foregroundStyle(.secondary)
+                    if state.showSignal && state.showCarrier {
+                        ForEach(state.sims, id: \.slot) { sim in
+                            Text(sim.carrier).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
                 }
             }
         }
@@ -161,10 +167,12 @@ private struct CompactTrailing: View {
             Image(systemName: "phone.arrow.down.left.fill").foregroundStyle(.green)
         } else if let code = state.code {
             Text(code).font(Font.system(.caption, design: .monospaced).bold())
-        } else {
+        } else if state.showSignal {
             HStack(spacing: 2) {
                 ForEach(state.sims.prefix(2), id: \.slot) { SignalBars(sim: $0).font(.caption2) }
             }
+        } else if state.showBattery {
+            EmptyView()
         }
     }
 }
@@ -177,12 +185,17 @@ struct TwinLineLiveActivity: Widget {
             let state = context.state
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    BatteryBadge(state: state).font(.title3)
+                    if state.showBattery {
+                        BatteryBadge(state: state).font(.title3)
+                    } else {
+                        Image(systemName: state.linked ? "link" : "antenna.radiowaves.left.and.right.slash")
+                            .foregroundStyle(accent)
+                    }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     if state.callState == "active", let start = state.callStart {
                         CallTimer(start: start).font(.title3)
-                    } else {
+                    } else if state.showDevice {
                         Text(state.device).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
@@ -202,16 +215,26 @@ struct TwinLineLiveActivity: Widget {
                             if state.sims.isEmpty {
                                 state.detail.font(.caption).foregroundStyle(.secondary)
                             }
-                            ForEach(state.sims, id: \.slot) { SimRow(sim: $0) }
+                            if state.showSignal {
+                                ForEach(state.sims, id: \.slot) { SimRow(sim: $0, showCarrier: state.showCarrier) }
+                            }
                         }
                     }
                 }
             } compactLeading: {
-                BatteryBadge(state: state)
+                if state.showBattery {
+                    BatteryBadge(state: state)
+                } else {
+                    Image(systemName: state.linked ? "link" : "antenna.radiowaves.left.and.right.slash").foregroundStyle(accent)
+                }
             } compactTrailing: {
                 CompactTrailing(state: state)
             } minimal: {
-                BatteryBadge(state: state, showsText: false)
+                if state.showBattery {
+                    BatteryBadge(state: state, showsText: false)
+                } else {
+                    Image(systemName: "link").foregroundStyle(accent)
+                }
             }
             .keylineTint(accent)
         }

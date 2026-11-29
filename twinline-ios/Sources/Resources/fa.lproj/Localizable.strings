@@ -68,3 +68,16 @@
 "Last iPhone call result" = "آخرین نتیجه تماس آیفون";
 "Android battery" = "باتری اندروید";
 "Copied" = "کپی شد";
+
+"Call audio" = "صدای تماس";
+"Talk through the iPhone" = "حرف زدن از روی آیفون";
+"Play my voice on the Android speaker" = "پخش صدای من با بلندگوی اندروید";
+"Needs the Shizuku app on the Android phone, started with Wireless debugging. Your voice reaches the other person through the Android speaker and microphone, so keep the Android phone out of your bag during calls." = "برنامه Shizuku روی گوشی اندروید لازم است و باید با Wireless debugging روشن شده باشد. صدای تو از بلندگو و میکروفون اندروید به طرف مقابل می‌رسد، پس در طول تماس گوشی اندروید را از کیف بیرون بگذار.";
+"Signal of both SIMs" = "آنتن هر دو سیم‌کارت";
+"Carrier names" = "نام اپراتورها";
+"Android phone name" = "نام گوشی اندروید";
+"Verification codes" = "کدهای تأیید";
+"Calling…" = "در حال تماس…";
+"End" = "پایان";
+"Answer" = "پاسخ";
+"Decline" = "رد";

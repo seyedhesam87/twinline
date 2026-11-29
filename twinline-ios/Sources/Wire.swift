@@ -15,6 +15,7 @@ enum Wire {
 
     static let frameHello: UInt8 = 0x01
     static let frameData: UInt8 = 0x02
+    static let frameAudio: UInt8 = 0x03
 
     static let saltLen = 16
     static let maxFrame = 256 * 1024

@@ -39,6 +39,14 @@ struct SettingsView: View {
 
                 Section {
                     Toggle("Show on Dynamic Island and Lock Screen", isOn: liveActivityBinding)
+                    if model.liveActivityEnabled {
+                        islandToggle("Android battery", "Battery", model.islandBattery)
+                        islandToggle("Signal of both SIMs", "Signal", model.islandSignal)
+                        islandToggle("Carrier names", "Carrier", model.islandCarrier)
+                        islandToggle("Android phone name", "Device", model.islandDevice)
+                        islandToggle("Calls", "Call", model.islandCall)
+                        islandToggle("Verification codes", "Code", model.islandCode)
+                    }
                 } header: {
                     Text("Dynamic Island")
                 } footer: {
@@ -49,26 +57,39 @@ struct SettingsView: View {
                     }
                 }
 
+                Section {
+                    Toggle("Talk through the iPhone", isOn: Binding(
+                        get: { model.callAudioEnabled }, set: { model.setCallAudioEnabled($0) }))
+                    Toggle("Play my voice on the Android speaker", isOn: Binding(
+                        get: { model.androidSpeaker }, set: { model.setAndroidSpeaker($0) }))
+                        .disabled(!model.callAudioEnabled)
+                    LabeledContent("Call audio") { Text(model.audioStatus).font(.footnote) }
+                } header: {
+                    Text("Call audio")
+                } footer: {
+                    Text("Needs the Shizuku app on the Android phone, started with Wireless debugging. Your voice reaches the other person through the Android speaker and microphone, so keep the Android phone out of your bag during calls.")
+                }
+
                 Section("Diagnostics") {
                     LabeledContent("Last call event from Android") { Text(model.lastCallEvent).font(.footnote) }
                     LabeledContent("Last iPhone call result") { Text(model.lastCallKitResult).font(.footnote) }
                 }
 
                 Section {
-                    Text("Call audio stays on the other phone. To talk, connect a Bluetooth headset to the Android phone.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-
-                Section {
                     Button("Unpair", role: .destructive) { confirmUnpair = true }
                 }
             }
+            .animation(.smooth, value: model.liveActivityEnabled)
             .navigationTitle("Settings")
             .confirmationDialog("Unpair from the Android phone?", isPresented: $confirmUnpair, titleVisibility: .visible) {
                 Button("Unpair", role: .destructive) { model.unpair() }
             }
         }
+    }
+
+    private func islandToggle(_ title: LocalizedStringKey, _ key: String, _ value: Bool) -> some View {
+        Toggle(title, isOn: Binding(get: { value }, set: { model.setIsland(key, $0) }))
+            .transition(.opacity.combined(with: .move(edge: .top)))
     }
 
     private var simBinding: Binding<Int> {

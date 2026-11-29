@@ -46,6 +46,9 @@ struct MainTabs: View {
             StatusStrip()
         }
         .sensoryFeedback(.success, trigger: model.link == .linked)
+        .fullScreenCover(isPresented: Binding(get: { model.callInfo != nil }, set: { _ in })) {
+            CallScreen()
+        }
         .transition(.opacity.combined(with: .scale(scale: 0.98)))
     }
 }
@@ -67,7 +70,9 @@ struct StatusStrip: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
                 .padding(.horizontal, 12)
-                .background(.thinMaterial)
+                .liquidGlass(in: Capsule())
+                .padding(.horizontal, 12)
+                .padding(.bottom, 4)
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }

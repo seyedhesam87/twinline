@@ -2,6 +2,14 @@ import Foundation
 import Observation
 import UIKit
 import ActivityKit
+import AVFoundation
+
+struct CallInfo: Equatable {
+    var title: String
+    /// "dialing", "ringing" or "active"
+    var state: String
+    var since: Date?
+}
 
 private struct ActiveCall {
     var number: String?
@@ -45,11 +53,24 @@ final class AppModel {
     var simSignals: [TwinLineAttributes.SimSignal] = []
     var lastCallEvent = "-"
     var lastCallKitResult = "-"
+    var callInfo: CallInfo?
+    var islandBattery = true
+    var islandSignal = true
+    var islandCarrier = true
+    var islandDevice = true
+    var islandCall = true
+    var islandCode = true
+    var callAudioEnabled = true
+    var androidSpeaker = true
+    var audioStatus = "-"
 
     @ObservationIgnored private let ble = BLEClient()
     @ObservationIgnored private let callManager = CallManager()
     @ObservationIgnored private let notifier = Notifier()
     @ObservationIgnored private let liveActivity = LiveActivityManager()
+    @ObservationIgnored private let callAudio = CallAudio()
+    @ObservationIgnored private var audioSessionActive = false
+    @ObservationIgnored private var audioOn = false
     @ObservationIgnored private var contactIndex: [String: String] = [:]
     @ObservationIgnored private var pendingContacts: [Contact] = []
     @ObservationIgnored private var saveWork: DispatchWorkItem?
@@ -68,6 +89,12 @@ final class AppModel {
         calls = snapshot.calls
         defaultSim = UserDefaults.standard.object(forKey: "defaultSim") as? Int ?? -1
         liveActivityEnabled = UserDefaults.standard.object(forKey: "liveActivity") as? Bool ?? true
+        for key in ["Battery", "Signal", "Carrier", "Device", "Call", "Code"] {
+            let value = UserDefaults.standard.object(forKey: "island" + key) as? Bool ?? true
+            setIsland(key, value, save: false)
+        }
+        callAudioEnabled = UserDefaults.standard.object(forKey: "callAudio") as? Bool ?? true
+        androidSpeaker = UserDefaults.standard.object(forKey: "androidSpeaker") as? Bool ?? true
         pairing = PairingStore.load()
         rebuildContactIndex()
         notifier.setup()
@@ -88,20 +115,30 @@ final class AppModel {
         ble.onLinked = { [weak self] name in self?.handleLinked(name) }
         ble.onUnlinked = { [weak self] in self?.handleUnlinked() }
         ble.onMessage = { [weak self] message in self?.handle(message) }
+        ble.onAudio = { [weak self] data in self?.callAudio.play(data) }
+        callAudio.onMicPacket = { [weak self] data in self?.ble.sendAudio(data) }
     }
 
     private func wireCalls() {
         callManager.onAnswer = { [weak self] in self?.ble.send(["t": "answer"]) }
         callManager.onEnd = { [weak self] in self?.ble.send(["t": "hangup"]) }
         callManager.onDial = { [weak self] number in self?.sendDial(number) }
-        callManager.onFailure = { [weak self] text in self?.errorMessage = text }
+        callManager.onFailure = { [weak self] text in
+            self?.errorMessage = text
+            self?.callInfo = nil
+        }
         callManager.onReport = { [weak self] text in self?.lastCallKitResult = text }
+        callManager.onAudioSession = { [weak self] active in
+            self?.audioSessionActive = active
+            self?.updateAudio()
+        }
     }
 
     // MARK: App lifecycle (called from the scene phase)
 
     func appBecameActive() {
         isForeground = true
+        if callAudioEnabled { requestMicrophone() }
         refreshActivity()
         if link == .linked { syncSms() }
     }
@@ -158,6 +195,60 @@ final class AppModel {
         refreshActivity()
     }
 
+    func setIsland(_ key: String, _ on: Bool, save: Bool = true) {
+        switch key {
+        case "Battery": islandBattery = on
+        case "Signal": islandSignal = on
+        case "Carrier": islandCarrier = on
+        case "Device": islandDevice = on
+        case "Call": islandCall = on
+        default: islandCode = on
+        }
+        if save {
+            UserDefaults.standard.set(on, forKey: "island" + key)
+            refreshActivity()
+        }
+    }
+
+    func setCallAudioEnabled(_ on: Bool) {
+        callAudioEnabled = on
+        UserDefaults.standard.set(on, forKey: "callAudio")
+        if on { requestMicrophone() }
+        updateAudio()
+    }
+
+    func setAndroidSpeaker(_ on: Bool) {
+        androidSpeaker = on
+        UserDefaults.standard.set(on, forKey: "androidSpeaker")
+    }
+
+    private func requestMicrophone() {
+        AVAudioApplication.requestRecordPermission { _ in }
+    }
+
+    /// Talking through the iPhone needs: the setting on, the call connected, and the call audio
+    /// session turned on by CallKit.
+    private func updateAudio() {
+        let connected = activeCall.map { $0.answered || !$0.incoming } ?? false
+        let want = callAudioEnabled && link == .linked && connected && audioSessionActive
+        guard want != audioOn else { return }
+        audioOn = want
+        if want {
+            do {
+                try callAudio.start()
+                ble.send(["t": "audio", "on": true, "speaker": androidSpeaker])
+                audioStatus = "talking"
+            } catch {
+                audioOn = false
+                audioStatus = "iPhone audio failed: \((error as NSError).code)"
+            }
+        } else {
+            ble.send(["t": "audio", "on": false])
+            callAudio.stop()
+            audioStatus = "stopped (in \(callAudio.packetsIn), out \(callAudio.packetsOut))"
+        }
+    }
+
     var liveActivitiesAllowed: Bool {
         ActivityAuthorizationInfo().areActivitiesEnabled
     }
@@ -185,12 +276,14 @@ final class AppModel {
     }
 
     private func handleUnlinked() {
+        callInfo = nil
         if activeCall != nil {
             activeCall = nil
             pendingDial = nil
             callManager.reportEnded()
         }
         refreshActivity()
+        updateAudio()
     }
 
     // MARK: Messages from the Android phone
@@ -215,6 +308,8 @@ final class AppModel {
             scheduleSave()
         case "status":
             handleStatus(message)
+        case "audio_state":
+            audioStatus = "Android: " + ((message["info"] as? String) ?? "")
         case "call":
             handleCall(message)
         case "result":
@@ -321,6 +416,7 @@ final class AppModel {
                 ts: activeCall?.ts ?? ts,
                 connectedAt: nil
             )
+            callInfo = CallInfo(title: who ?? n ?? "", state: "ringing", since: nil)
             callManager.reportIncoming(number: n, name: who)
             var alert: (title: String, body: String)?
             if isNew {
@@ -344,8 +440,16 @@ final class AppModel {
                 call.connectedAt = call.connectedAt ?? Date()
                 activeCall = call
             }
+            if let call = activeCall {
+                callInfo = CallInfo(
+                    title: call.name ?? call.number ?? callInfo?.title ?? "",
+                    state: "active",
+                    since: call.connectedAt
+                )
+            }
             callManager.reportActive()
             refreshActivity()
+            updateAudio()
 
         case "idle":
             if let call = activeCall {
@@ -362,8 +466,10 @@ final class AppModel {
             }
             activeCall = nil
             pendingDial = nil
+            callInfo = nil
             callManager.reportEnded()
             refreshActivity()
+            updateAudio()
 
         default:
             break
@@ -382,6 +488,7 @@ final class AppModel {
             dialRequestID = nil
             if !ok {
                 callManager.reportFailed()
+                callInfo = nil
                 activeCall = nil
                 pendingDial = nil
                 errorMessage = String(localized: "The call could not be placed.") + " " + reason
@@ -399,7 +506,21 @@ final class AppModel {
             errorMessage = String(localized: "The other phone is out of reach.")
             return
         }
+        callInfo = CallInfo(title: name(for: clean) ?? clean, state: "dialing", since: nil)
         callManager.startOutgoing(number: clean)
+    }
+
+    func endCall() {
+        callManager.requestEnd()
+        // If Android never confirms (link lost), do not leave the call screen stuck.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self, self.activeCall == nil || self.link != .linked else { return }
+            self.callInfo = nil
+        }
+    }
+
+    func answerCall() {
+        callManager.requestAnswer()
     }
 
     private func sendDial(_ number: String) {
@@ -485,7 +606,7 @@ final class AppModel {
 
         var code: String?
         var codeFrom: String?
-        if let last = lastCode, Date().timeIntervalSince(last.at) < 600 {
+        if islandCode, let last = lastCode, Date().timeIntervalSince(last.at) < 600 {
             code = last.code
             codeFrom = last.from
         }
@@ -493,7 +614,7 @@ final class AppModel {
         var callState: String?
         var callTitle: String?
         var callStart: Date?
-        if let call = activeCall {
+        if islandCall, let call = activeCall {
             let connected = call.answered || !call.incoming
             callState = connected ? "active" : "ringing"
             callTitle = call.name ?? call.number ?? ""
@@ -506,6 +627,10 @@ final class AppModel {
             battery: battery,
             charging: charging,
             sims: simSignals,
+            showBattery: islandBattery,
+            showSignal: islandSignal,
+            showCarrier: islandCarrier,
+            showDevice: islandDevice,
             callState: callState,
             callTitle: callTitle,
             callStart: callStart,

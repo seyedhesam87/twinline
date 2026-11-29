@@ -19,6 +19,11 @@ struct TwinLineAttributes: ActivityAttributes {
         var battery: Int?
         var charging: Bool
         var sims: [SimSignal]
+        /// What the user chose to show (set in Settings).
+        var showBattery: Bool = true
+        var showSignal: Bool = true
+        var showCarrier: Bool = true
+        var showDevice: Bool = true
         /// "ringing" or "active"; nil when there is no call.
         var callState: String?
         var callTitle: String?

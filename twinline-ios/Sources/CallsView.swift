@@ -108,7 +108,7 @@ struct DialerView: View {
                         Text(key)
                             .font(.title.weight(.medium))
                             .frame(width: 72, height: 72)
-                            .background(Color(.secondarySystemBackground), in: Circle())
+                            .liquidGlass(in: Circle(), interactive: true)
                     }
                     .buttonStyle(KeyPressStyle())
                     .sensoryFeedback(.impact(weight: .light), trigger: number)
@@ -124,7 +124,9 @@ struct DialerView: View {
                     .font(.title)
                     .foregroundStyle(.white)
                     .frame(width: 72, height: 72)
-                    .background(Color.green, in: Circle())
+                    .background(Color.green.gradient, in: Circle())
+                    .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1))
+                    .shadow(color: .green.opacity(0.4), radius: 10, y: 4)
             }
             .buttonStyle(KeyPressStyle())
             .disabled(number.isEmpty)

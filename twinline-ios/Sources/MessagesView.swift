@@ -162,7 +162,7 @@ struct ThreadView: View {
             }
             TextField("Message", text: $text, axis: .vertical)
                 .lineLimit(1...5)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain)
             Button { send() } label: {
                 Image(systemName: "arrow.up.circle.fill").font(.title)
                     .symbolEffect(.bounce, value: sendTick)
@@ -171,9 +171,10 @@ struct ThreadView: View {
             .animation(.smooth, value: canSend)
             .sensoryFeedback(.impact(weight: .light), trigger: sendTick)
         }
-        .padding(.horizontal)
-        .padding(.vertical, 8)
-        .background(.bar)
+        .padding(10)
+        .liquidGlass(in: RoundedRectangle(cornerRadius: 26))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 4)
     }
 
     private func send() {
@@ -228,7 +229,7 @@ struct Bubble: View {
             .padding(10)
             .background(
                 sms.incoming ? Color(.secondarySystemBackground) : Color.accentColor,
-                in: RoundedRectangle(cornerRadius: 16)
+                in: RoundedRectangle(cornerRadius: 20, style: .continuous)
             )
             .foregroundStyle(sms.incoming ? Color.primary : Color.white)
             if sms.incoming { Spacer(minLength: 40) }

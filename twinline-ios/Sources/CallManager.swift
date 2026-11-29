@@ -1,5 +1,6 @@
 import Foundation
 import CallKit
+import AVFoundation
 
 /// Shows calls from the Android phone on the iPhone's own call screen and turns the
 /// user's taps (answer, end, dial) into requests for the Android phone.
@@ -20,6 +21,8 @@ final class CallManager: NSObject, CXProviderDelegate {
     var onFailure: ((String) -> Void)?
     /// Reports what CallKit answered, for the diagnostics screen.
     var onReport: ((String) -> Void)?
+    /// The system turned the call audio session on or off.
+    var onAudioSession: ((Bool) -> Void)?
 
     private let provider: CXProvider
     private let controller = CXCallController()
@@ -127,6 +130,25 @@ final class CallManager: NSObject, CXProviderDelegate {
         }
     }
 
+    /// The user ended the call from the app's own call screen.
+    func requestEnd() {
+        guard let callID else {
+            onEnd?()
+            return
+        }
+        controller.request(CXTransaction(action: CXEndCallAction(call: callID))) { [weak self] error in
+            if error != nil { DispatchQueue.main.async { self?.onEnd?(); self?.clear() } }
+        }
+    }
+
+    /// The user answered from the app's own call screen.
+    func requestAnswer() {
+        guard let callID, phase == .incoming else { return }
+        controller.request(CXTransaction(action: CXAnswerCallAction(call: callID))) { [weak self] error in
+            if error != nil { DispatchQueue.main.async { self?.onAnswer?() } }
+        }
+    }
+
     private func clear() {
         callID = nil
         phase = .none
@@ -138,7 +160,21 @@ final class CallManager: NSObject, CXProviderDelegate {
         clear()
     }
 
+    private func prepareAudioSession() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetooth])
+    }
+
+    func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
+        onAudioSession?(true)
+    }
+
+    func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+        onAudioSession?(false)
+    }
+
     func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
+        prepareAudioSession()
         callID = action.callUUID
         phase = .outgoing
         provider.reportOutgoingCall(with: action.callUUID, startedConnectingAt: Date())
@@ -147,6 +183,7 @@ final class CallManager: NSObject, CXProviderDelegate {
     }
 
     func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
+        prepareAudioSession()
         phase = .active
         onAnswer?()
         action.fulfill()
