@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">خط دوم</string>
+
+    <string name="perm_title">دسترسی‌ها</string>
+    <string name="perm_body">این برنامه تماس‌ها، پیامک‌ها و مخاطبین این گوشی را با بلوتوث به آیفونت می‌رساند. برای این کار به بلوتوث، پیامک، مخاطبین، تلفن و اعلان‌ها دسترسی لازم دارد. هیچ داده‌ای از این دو گوشی بیرون نمی‌رود.</string>
+    <string name="perm_grant">دادن دسترسی</string>
+
+    <string name="pair_title">اتصال به آیفون</string>
+    <string name="pair_body">یک کد اتصال بساز و با برنامه روی آیفون اسکنش کن. این کار فقط یک بار لازم است.</string>
+    <string name="pair_create">ساخت کد اتصال</string>
+
+    <string name="qr_hint">این کد را با برنامه روی آیفون اسکن کن. بعد از اتصال دو گوشی، کد پنهان می‌شود.</string>
+    <string name="status_connected">متصل به %1$s</string>
+    <string name="status_connected_unknown">متصل به آیفون</string>
+    <string name="status_waiting">در انتظار آیفون</string>
+    <string name="status_bt_off">بلوتوث خاموش است. روشنش کن تا آیفون بتواند به این گوشی وصل شود.</string>
+    <string name="open_bt_settings">تنظیمات بلوتوث</string>
+    <string name="open_battery_settings">تنظیمات باتری</string>
+    <string name="battery_hint">اگر داخل کیف اتصال قطع می‌شود، در تنظیمات باتری گزینه «بدون محدودیت» را برای برنامه انتخاب کن.</string>
+    <string name="unpair">لغو اتصال</string>
+
+    <string name="notif_channel">وضعیت اتصال</string>
+    <string name="notif_title">برنامه در حال اجراست</string>
+    <string name="notif_waiting">در انتظار آیفون</string>
+    <string name="notif_connected">متصل به آیفون</string>
+    <string name="audio_title">حرف زدن از روی آیفون</string>
+    <string name="audio_ready">آماده است. صدای تماس روی آیفون شنیده می‌شود.</string>
+    <string name="audio_last">آخرین پیام صدا: %1$s</string>
+    <string name="pair_channel">راه‌اندازی صدای تماس</string>
+    <string name="pair_notif_title">جفت‌سازی صدای تماس</string>
+    <string name="pair_notif_text">کدی که روی صفحه نشان داده شده را اینجا وارد کن.</string>
+    <string name="pair_enter_code">وارد کردن کد</string>
+    <string name="pair_code_hint">کد ۶ رقمی جفت‌سازی</string>
+    <string name="pair_working">در حال جفت‌سازی…</string>
+    <string name="pair_done">جفت شد. صدای تماس آماده است.</string>
+    <string name="pair_failed">جفت‌سازی نشد. کد را بررسی کن و دوباره امتحان کن.</string>
+    <string name="audio_setup">راه‌اندازی صدای تماس</string>
+    <string name="audio_setup_again">راه‌اندازی دوباره</string>
+    <string name="audio_steps">۱. دکمه را بزن، بعد در Developer options گزینه Wireless debugging را روشن کن (وای‌فای باید روشن باشد).\n۲. «Pair device with pairing code» را بزن.\n۳. کد را داخل نوتیفیکیشن TwinLine که ظاهر می‌شود وارد کن.</string>
+    <string name="audio_searching">منتظر صفحه جفت‌سازی…</string>
+    <string name="audio_waiting_code">کد را داخل نوتیفیکیشن TwinLine وارد کن.</string>
+    <string name="audio_pairing">در حال جفت‌سازی…</string>
+    <string name="audio_failed">ناموفق: %1$s</string>
+</resources>

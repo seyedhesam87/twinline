@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TwinLine</string>
+
+    <string name="perm_title">Allow access</string>
+    <string name="perm_body">TwinLine forwards calls, texts and contacts from this phone to your iPhone over Bluetooth. It needs access to Bluetooth, texts, contacts, phone and notifications to do that. Nothing leaves your two phones.</string>
+    <string name="perm_grant">Grant access</string>
+
+    <string name="pair_title">Pair with your iPhone</string>
+    <string name="pair_body">Create a pairing code, then scan it with TwinLine on your iPhone. You only do this once.</string>
+    <string name="pair_create">Create pairing code</string>
+
+    <string name="qr_hint">Scan this code with TwinLine on your iPhone. It disappears once the phones are linked.</string>
+    <string name="status_connected">Linked to %1$s</string>
+    <string name="status_connected_unknown">Linked to your iPhone</string>
+    <string name="status_waiting">Waiting for your iPhone</string>
+    <string name="status_bt_off">Bluetooth is off. Turn it on so the iPhone can reach this phone.</string>
+    <string name="open_bt_settings">Bluetooth settings</string>
+    <string name="open_battery_settings">Battery settings</string>
+    <string name="battery_hint">If the link drops in your bag, set TwinLine to \"Unrestricted\" in battery settings.</string>
+    <string name="unpair">Unpair</string>
+
+    <string name="notif_channel">Link status</string>
+    <string name="notif_title">TwinLine is running</string>
+    <string name="notif_waiting">Waiting for your iPhone</string>
+    <string name="notif_connected">Linked to your iPhone</string>
+    <string name="audio_title">Talking from the iPhone</string>
+    <string name="audio_ready">Ready. Calls can be heard and answered on the iPhone.</string>
+    <string name="audio_last">Last audio message: %1$s</string>
+    <string name="pair_channel">Call audio setup</string>
+    <string name="pair_notif_title">Pair call audio</string>
+    <string name="pair_notif_text">Type the pairing code shown on the screen.</string>
+    <string name="pair_enter_code">Enter code</string>
+    <string name="pair_code_hint">6-digit pairing code</string>
+    <string name="pair_working">Pairing…</string>
+    <string name="pair_done">Paired. Call audio is ready.</string>
+    <string name="pair_failed">Pairing failed. Check the code and try again.</string>
+    <string name="audio_setup">Set up call audio</string>
+    <string name="audio_setup_again">Set up again</string>
+    <string name="audio_steps">1. Tap the button, then in Developer options turn on Wireless debugging (Wi-Fi must be on).\n2. Tap \"Pair device with pairing code\".\n3. Type the code in the TwinLine notification that appears.</string>
+    <string name="audio_searching">Waiting for the pairing dialog…</string>
+    <string name="audio_waiting_code">Type the code in the TwinLine notification.</string>
+    <string name="audio_pairing">Pairing…</string>
+    <string name="audio_failed">Failed: %1$s</string>
+</resources>
