@@ -1,0 +1,62 @@
+"Something went wrong" = "مشکلی پیش آمد";
+"OK" = "باشه";
+"Cancel" = "لغو";
+
+"Bluetooth is off. Turn it on to reach the other phone." = "بلوتوث خاموش است. برای اتصال به گوشی دیگر روشنش کن.";
+"Allow Bluetooth for TwinLine in iOS Settings." = "در تنظیمات iOS اجازه بلوتوث را به برنامه بده.";
+"Connecting to the other phone…" = "در حال اتصال به گوشی دیگر…";
+"The other phone is out of reach." = "گوشی دیگر در دسترس نیست.";
+
+"Messages" = "پیام‌ها";
+"Calls" = "تماس‌ها";
+"Contacts" = "مخاطبین";
+"Settings" = "تنظیمات";
+
+"Pair with your Android phone" = "اتصال به گوشی اندروید";
+"Open TwinLine on the Android phone, tap Create pairing code, then scan the code here." = "برنامه را روی گوشی اندروید باز کن، «ساخت کد اتصال» را بزن و کد را اینجا اسکن کن.";
+"That is not a TwinLine pairing code. Try again." = "این کد اتصال معتبر نیست. دوباره امتحان کن.";
+"Camera access is off. Allow it in iOS Settings to scan the code." = "دسترسی دوربین خاموش است. برای اسکن کد، در تنظیمات iOS اجازه بده.";
+"Open Settings" = "باز کردن تنظیمات";
+
+"No messages yet" = "هنوز پیامی نیست";
+"Texts that arrive on the other phone show up here." = "پیامک‌هایی که به گوشی دیگر می‌رسند اینجا نمایش داده می‌شوند.";
+"New message" = "پیام جدید";
+"Phone number" = "شماره تلفن";
+"Start conversation" = "شروع گفتگو";
+"Message" = "پیام";
+"Copy code %@" = "کپی کد %@";
+
+"No calls yet" = "هنوز تماسی نیست";
+"Calls on the other phone show up here." = "تماس‌های گوشی دیگر اینجا نمایش داده می‌شوند.";
+"Unknown" = "ناشناس";
+
+"No contacts yet" = "هنوز مخاطبی نیست";
+"Contacts from the other phone show up here after the first sync." = "مخاطبین گوشی دیگر بعد از اولین همگام‌سازی اینجا نمایش داده می‌شوند.";
+"Search" = "جستجو";
+
+"Connection" = "اتصال";
+"Status" = "وضعیت";
+"Linked" = "متصل";
+"Connecting…" = "در حال اتصال…";
+"Out of reach" = "خارج از دسترس";
+"Bluetooth is off" = "بلوتوث خاموش است";
+"Bluetooth not allowed" = "بلوتوث مجاز نیست";
+"Android phone" = "گوشی اندروید";
+"Sync now" = "همگام‌سازی";
+"SIM" = "سیم‌کارت";
+"Default SIM" = "سیم‌کارت پیش‌فرض";
+"Phone default" = "پیش‌فرض گوشی";
+
+"Dynamic Island" = "داینامیک آیلند";
+"Show on Dynamic Island and Lock Screen" = "نمایش در داینامیک آیلند و صفحه قفل";
+"Shows the link, calls and the latest code. Only iPhone 14 Pro and later have a Dynamic Island; other iPhones show it on the Lock Screen. It starts when you open the app while the phones are linked." = "وضعیت اتصال، تماس‌ها و آخرین کد را نشان می‌دهد. داینامیک آیلند فقط روی آیفون ۱۴ پرو و جدیدتر هست؛ بقیه آیفون‌ها آن را در صفحه قفل نشان می‌دهند. وقتی برنامه را باز می‌کنی و دو گوشی وصل‌اند شروع می‌شود.";
+"Live Activities are turned off for TwinLine in iOS Settings." = "فعالیت‌های زنده برای این برنامه در تنظیمات iOS خاموش است.";
+
+"Call audio stays on the other phone. To talk, connect a Bluetooth headset to the Android phone." = "صدای تماس روی گوشی دیگر می‌ماند. برای صحبت، یک هدست بلوتوثی را به گوشی اندروید وصل کن.";
+"Unpair" = "لغو اتصال";
+"Unpair from the Android phone?" = "اتصال با گوشی اندروید لغو شود؟";
+
+"Incoming call" = "تماس ورودی";
+"You can't reply to this sender." = "نمی‌توانی به این فرستنده پاسخ بدهی.";
+"The call could not be placed." = "تماس برقرار نشد.";
+"The call could not be started. Finish your current call first." = "تماس شروع نشد. اول تماس فعلی را تمام کن.";

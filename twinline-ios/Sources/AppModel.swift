@@ -1,0 +1,531 @@
+import Foundation
+import Observation
+import UIKit
+import ActivityKit
+
+private struct ActiveCall {
+    var number: String?
+    var name: String?
+    var incoming: Bool
+    var answered: Bool
+    var ts: Int64
+    var connectedAt: Date?
+}
+
+private struct LastCode {
+    var code: String
+    var from: String
+    var at: Date
+}
+
+/// Single source of truth for the UI. Everything here runs on the main thread:
+/// Bluetooth and CallKit are both created with the main queue.
+@Observable
+final class AppModel {
+    static let shared = AppModel()
+
+    // MARK: Persisted data
+
+    var messages: [Sms] = []
+    var contacts: [Contact] = []
+    var sims: [Sim] = []
+    var calls: [CallRecord] = []
+
+    // MARK: Live state
+
+    var pairing: Pairing?
+    var link: LinkState = .idle
+    var androidName: String?
+    var defaultSim: Int = -1
+    var liveActivityEnabled: Bool = true
+    var failedMessageIDs: Set<String> = []
+    var errorMessage: String?
+
+    @ObservationIgnored private let ble = BLEClient()
+    @ObservationIgnored private let callManager = CallManager()
+    @ObservationIgnored private let notifier = Notifier()
+    @ObservationIgnored private let liveActivity = LiveActivityManager()
+    @ObservationIgnored private var contactIndex: [String: String] = [:]
+    @ObservationIgnored private var pendingContacts: [Contact] = []
+    @ObservationIgnored private var saveWork: DispatchWorkItem?
+    @ObservationIgnored private var activeCall: ActiveCall?
+    @ObservationIgnored private var pendingDial: String?
+    @ObservationIgnored private var dialRequestID: String?
+    @ObservationIgnored private var sendRequests: [String: String] = [:]
+    @ObservationIgnored private var lastCode: LastCode?
+    @ObservationIgnored private var isForeground = false
+
+    private init() {
+        let snapshot = Persistence.load()
+        messages = snapshot.sms
+        contacts = snapshot.contacts
+        sims = snapshot.sims
+        calls = snapshot.calls
+        defaultSim = UserDefaults.standard.object(forKey: "defaultSim") as? Int ?? -1
+        liveActivityEnabled = UserDefaults.standard.object(forKey: "liveActivity") as? Bool ?? true
+        pairing = PairingStore.load()
+        rebuildContactIndex()
+        notifier.setup()
+        wireCalls()
+        wireBLE()
+        if let pairing { ble.start(pairing: pairing) }
+    }
+
+    // MARK: Wiring
+
+    private func wireBLE() {
+        ble.onState = { [weak self] state in
+            guard let self else { return }
+            let wasLinked = self.link == .linked
+            self.link = state
+            if wasLinked != (state == .linked) { self.refreshActivity() }
+        }
+        ble.onLinked = { [weak self] name in self?.handleLinked(name) }
+        ble.onUnlinked = { [weak self] in self?.handleUnlinked() }
+        ble.onMessage = { [weak self] message in self?.handle(message) }
+    }
+
+    private func wireCalls() {
+        callManager.onAnswer = { [weak self] in self?.ble.send(["t": "answer"]) }
+        callManager.onEnd = { [weak self] in self?.ble.send(["t": "hangup"]) }
+        callManager.onDial = { [weak self] number in self?.sendDial(number) }
+        callManager.onFailure = { [weak self] text in self?.errorMessage = text }
+    }
+
+    // MARK: App lifecycle (called from the scene phase)
+
+    func appBecameActive() {
+        isForeground = true
+        refreshActivity()
+        if link == .linked { syncSms() }
+    }
+
+    func appLeftForeground() {
+        isForeground = false
+    }
+
+    // MARK: Pairing
+
+    @discardableResult
+    func pair(qr: String) -> Bool {
+        guard let new = PairingQR.parse(qr) else { return false }
+        ble.stop()
+        PairingStore.save(new)
+        pairing = new
+        androidName = new.androidName
+        notifier.requestPermission()
+        ble.start(pairing: new)
+        return true
+    }
+
+    func unpair() {
+        ble.stop()
+        PairingStore.clear()
+        Persistence.clear()
+        liveActivity.end()
+        pairing = nil
+        link = .idle
+        androidName = nil
+        messages = []
+        contacts = []
+        sims = []
+        calls = []
+        failedMessageIDs = []
+        contactIndex = [:]
+        activeCall = nil
+        lastCode = nil
+    }
+
+    // MARK: Settings
+
+    func setDefaultSim(_ sub: Int) {
+        defaultSim = sub
+        UserDefaults.standard.set(sub, forKey: "defaultSim")
+    }
+
+    func setLiveActivityEnabled(_ on: Bool) {
+        liveActivityEnabled = on
+        UserDefaults.standard.set(on, forKey: "liveActivity")
+        refreshActivity()
+    }
+
+    var liveActivitiesAllowed: Bool {
+        ActivityAuthorizationInfo().areActivitiesEnabled
+    }
+
+    func syncAll() {
+        ble.send(["t": "get_sims"])
+        syncSms()
+        ble.send(["t": "get_contacts"])
+    }
+
+    private func syncSms() {
+        // Texts keep the Android receive time; live ones carry the network time, which can be
+        // a bit earlier. Ask for a few minutes of overlap and let the de-duplication sort it out.
+        let since = max(0, (messages.map(\.ts).max() ?? 0) - 300_000)
+        ble.send(["t": "get_sms", "since": since, "limit": 500])
+    }
+
+    // MARK: Link events
+
+    private func handleLinked(_ name: String?) {
+        if let name { androidName = name }
+        refreshActivity()
+        syncAll()
+    }
+
+    private func handleUnlinked() {
+        if activeCall != nil {
+            activeCall = nil
+            pendingDial = nil
+            callManager.reportEnded()
+        }
+        refreshActivity()
+    }
+
+    // MARK: Messages from the Android phone
+
+    private func handle(_ message: [String: Any]) {
+        switch (message["t"] as? String) ?? "" {
+        case "sms":
+            if let sms = Sms(json: message) {
+                addMessages([sms], live: (message["live"] as? Bool) ?? false)
+            }
+        case "sms_batch":
+            let items = (message["items"] as? [[String: Any]]) ?? []
+            addMessages(items.compactMap(Sms.init(json:)), live: false)
+        case "contacts":
+            handleContacts(message)
+        case "sims":
+            let items = (message["items"] as? [[String: Any]]) ?? []
+            sims = items.compactMap(Sim.init(json:))
+            if defaultSim != -1, !sims.contains(where: { $0.sub == defaultSim }) {
+                setDefaultSim(-1)
+            }
+            scheduleSave()
+        case "call":
+            handleCall(message)
+        case "result":
+            handleResult(message)
+        default:
+            break
+        }
+    }
+
+    private func handleContacts(_ message: [String: Any]) {
+        let seq = (message["seq"] as? Int) ?? 0
+        let last = (message["last"] as? Bool) ?? false
+        if seq == 0 { pendingContacts = [] }
+        let items = (message["items"] as? [[String: Any]]) ?? []
+        pendingContacts += items.compactMap(Contact.init(json:))
+        guard last else { return }
+        contacts = pendingContacts.sorted {
+            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
+        pendingContacts = []
+        rebuildContactIndex()
+        scheduleSave()
+    }
+
+    private func addMessages(_ new: [Sms], live: Bool) {
+        var added: [Sms] = []
+        for sms in new where !isDuplicate(sms) {
+            messages.append(sms)
+            added.append(sms)
+        }
+        guard !added.isEmpty else { return }
+        messages.sort { $0.ts < $1.ts }
+        if messages.count > 5000 { messages.removeFirst(messages.count - 5000) }
+        scheduleSave()
+
+        guard live else { return }
+        var alert: (title: String, body: String)?
+        for sms in added where sms.incoming {
+            let who = sms.name ?? name(for: sms.addr) ?? sms.addr
+            notifier.notify(title: who, body: sms.body)
+            if let code = sms.otp {
+                lastCode = LastCode(code: code, from: who, at: Date())
+                alert = (title: who, body: code)
+            }
+        }
+        if let alert {
+            refreshActivity(alert: alert)
+            // Take the code off the Dynamic Island again after a while.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 605) { [weak self] in
+                self?.refreshActivity()
+            }
+        }
+    }
+
+    /// A text can arrive twice: once live and once from the history sync. Only a live and a
+    /// history copy are treated as the same message, never two history entries.
+    private func isDuplicate(_ sms: Sms) -> Bool {
+        // "live-" (pushed by Android) and "local-" (typed here) ids are made up on the way;
+        // history entries carry the real database id.
+        func synthetic(_ id: String) -> Bool { id.hasPrefix("live-") || id.hasPrefix("local-") }
+        let isSynthetic = synthetic(sms.id)
+        let key = Self.key(for: sms.addr)
+        return messages.contains { other in
+            if other.id == sms.id { return true }
+            return synthetic(other.id) != isSynthetic
+                && Self.key(for: other.addr) == key
+                && other.body == sms.body
+                && other.incoming == sms.incoming
+                && abs(other.ts - sms.ts) < 300_000
+        }
+    }
+
+    private func handleCall(_ message: [String: Any]) {
+        let state = (message["state"] as? String) ?? ""
+        let number = message["number"] as? String
+        let ts = (message["ts"] as? NSNumber)?.int64Value ?? Self.nowMs()
+
+        switch state {
+        case "ringing":
+            let isNew = activeCall == nil
+            let n = number ?? activeCall?.number
+            let who = (message["name"] as? String) ?? n.flatMap { name(for: $0) } ?? activeCall?.name
+            activeCall = ActiveCall(
+                number: n,
+                name: who,
+                incoming: true,
+                answered: false,
+                ts: activeCall?.ts ?? ts,
+                connectedAt: nil
+            )
+            callManager.reportIncoming(number: n, name: who)
+            var alert: (title: String, body: String)?
+            if isNew {
+                alert = (title: String(localized: "Incoming call"), body: who ?? n ?? "")
+            }
+            refreshActivity(alert: alert)
+
+        case "active":
+            if activeCall == nil {
+                let n = number ?? pendingDial
+                activeCall = ActiveCall(
+                    number: n,
+                    name: n.flatMap { name(for: $0) },
+                    incoming: false,
+                    answered: true,
+                    ts: ts,
+                    connectedAt: Date()
+                )
+            } else {
+                activeCall?.answered = true
+                activeCall?.connectedAt = activeCall?.connectedAt ?? Date()
+            }
+            callManager.reportActive()
+            refreshActivity()
+
+        case "idle":
+            if let call = activeCall {
+                let record = CallRecord(
+                    number: call.number ?? "",
+                    name: call.name,
+                    ts: call.ts,
+                    incoming: call.incoming,
+                    missed: call.incoming && !call.answered
+                )
+                calls.insert(record, at: 0)
+                if calls.count > 500 { calls.removeLast(calls.count - 500) }
+                scheduleSave()
+            }
+            activeCall = nil
+            pendingDial = nil
+            callManager.reportEnded()
+            refreshActivity()
+
+        default:
+            break
+        }
+    }
+
+    private func handleResult(_ message: [String: Any]) {
+        guard let re = message["re"] as? String else { return }
+        let ok = (message["ok"] as? Bool) ?? false
+        let reason = (message["err"] as? String) ?? ""
+
+        if let messageID = sendRequests.removeValue(forKey: re), !ok {
+            failedMessageIDs.insert(messageID)
+        }
+        if re == dialRequestID {
+            dialRequestID = nil
+            if !ok {
+                callManager.reportFailed()
+                activeCall = nil
+                pendingDial = nil
+                errorMessage = String(localized: "The call could not be placed.") + " " + reason
+                refreshActivity()
+            }
+        }
+    }
+
+    // MARK: Actions
+
+    func dial(_ number: String) {
+        let clean = Self.cleanNumber(number)
+        guard !clean.isEmpty else { return }
+        guard ble.isLinked else {
+            errorMessage = String(localized: "The other phone is out of reach.")
+            return
+        }
+        callManager.startOutgoing(number: clean)
+    }
+
+    private func sendDial(_ number: String) {
+        let id = UUID().uuidString
+        dialRequestID = id
+        pendingDial = number
+        ble.send(["t": "dial", "number": number, "sub": defaultSim, "id": id])
+    }
+
+    func sendSms(to number: String, body: String, sub: Int) {
+        let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let to = Self.cleanNumber(number)
+        guard !to.isEmpty else {
+            errorMessage = String(localized: "You can't reply to this sender.")
+            return
+        }
+        guard ble.isLinked else {
+            errorMessage = String(localized: "The other phone is out of reach.")
+            return
+        }
+        let messageID = "local-" + UUID().uuidString
+        let requestID = UUID().uuidString
+        messages.append(
+            Sms(id: messageID, addr: number, name: nil, body: text, ts: Self.nowMs(), incoming: false, sub: sub, otp: nil)
+        )
+        sendRequests[requestID] = messageID
+        ble.send(["t": "send_sms", "to": to, "body": text, "sub": sub, "id": requestID])
+        scheduleSave()
+    }
+
+    // MARK: Lookups used by the UI
+
+    func conversations() -> [Conversation] {
+        var groups: [String: [Sms]] = [:]
+        for sms in messages {
+            groups[Self.key(for: sms.addr), default: []].append(sms)
+        }
+        return groups
+            .map { key, items in
+                Conversation(id: key, addr: items[items.count - 1].addr, title: title(for: items), messages: items)
+            }
+            .sorted { $0.last.ts > $1.last.ts }
+    }
+
+    func messages(for addr: String) -> [Sms] {
+        let key = Self.key(for: addr)
+        return messages.filter { Self.key(for: $0.addr) == key }
+    }
+
+    func title(forAddress addr: String) -> String {
+        title(for: messages(for: addr), fallback: addr)
+    }
+
+    private func title(for items: [Sms], fallback: String = "") -> String {
+        let address = items.last?.addr ?? fallback
+        if let known = name(for: address) { return known }
+        if let named = items.last(where: { $0.name != nil })?.name { return named }
+        return address
+    }
+
+    func name(for number: String) -> String? {
+        contactIndex[Self.key(for: number)]
+    }
+
+    private func rebuildContactIndex() {
+        var index: [String: String] = [:]
+        for contact in contacts {
+            for number in contact.nums {
+                index[Self.key(for: number)] = contact.name
+            }
+        }
+        contactIndex = index
+    }
+
+    // MARK: Live Activity
+
+    private func refreshActivity(alert: (title: String, body: String)? = nil) {
+        guard pairing != nil else {
+            liveActivity.end()
+            return
+        }
+
+        var code: String?
+        var codeFrom: String?
+        if let last = lastCode, Date().timeIntervalSince(last.at) < 600 {
+            code = last.code
+            codeFrom = last.from
+        }
+
+        var callState: String?
+        var callTitle: String?
+        var callStart: Date?
+        if let call = activeCall {
+            let connected = call.answered || !call.incoming
+            callState = connected ? "active" : "ringing"
+            callTitle = call.name ?? call.number ?? ""
+            callStart = connected ? (call.connectedAt ?? Date()) : nil
+        }
+
+        let state = TwinLineAttributes.ContentState(
+            linked: link == .linked,
+            device: androidName ?? pairing?.androidName ?? "Android",
+            callState: callState,
+            callTitle: callTitle,
+            callStart: callStart,
+            code: code,
+            codeFrom: codeFrom
+        )
+        liveActivity.sync(
+            state,
+            enabled: liveActivityEnabled,
+            canStart: isForeground && link == .linked,
+            alert: alert
+        )
+    }
+
+    // MARK: Persistence
+
+    private func scheduleSave() {
+        saveWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            Persistence.save(
+                Snapshot(sms: self.messages, contacts: self.contacts, sims: self.sims, calls: self.calls)
+            )
+        }
+        saveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+    }
+
+    // MARK: Helpers
+
+    static func nowMs() -> Int64 {
+        Int64(Date().timeIntervalSince1970 * 1000)
+    }
+
+    /// Keeps digits (also Persian and Arabic ones, converted to 0-9) plus + * #.
+    static func cleanNumber(_ text: String) -> String {
+        var out = ""
+        for ch in text {
+            if ch == "+" || ch == "*" || ch == "#" {
+                out.append(ch)
+            } else if let digit = ch.wholeNumberValue, digit < 10 {
+                out.append(String(digit))
+            }
+        }
+        return out
+    }
+
+    /// Same person, different formatting: compare the last 10 digits. Sender names such as
+    /// "MyBank" are compared as text.
+    static func key(for address: String) -> String {
+        if address.contains(where: { $0.isLetter }) { return address.lowercased() }
+        let digits = cleanNumber(address).filter { $0 != "+" && $0 != "*" && $0 != "#" }
+        return String(digits.suffix(10))
+    }
+}

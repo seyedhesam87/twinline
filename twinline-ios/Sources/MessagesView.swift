@@ -1,0 +1,211 @@
+import SwiftUI
+
+struct MessagesView: View {
+    @Environment(AppModel.self) private var model
+    @State private var showNew = false
+    @State private var openThread: String?
+
+    var body: some View {
+        let conversations = model.conversations()
+        NavigationStack {
+            Group {
+                if conversations.isEmpty {
+                    ContentUnavailableView(
+                        "No messages yet",
+                        systemImage: "message",
+                        description: Text("Texts that arrive on the other phone show up here.")
+                    )
+                } else {
+                    List(conversations) { conversation in
+                        NavigationLink {
+                            ThreadView(addr: conversation.addr)
+                        } label: {
+                            ConversationRow(conversation: conversation)
+                        }
+                    }
+                    .listStyle(.plain)
+                }
+            }
+            .navigationTitle("Messages")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showNew = true } label: {
+                        Image(systemName: "square.and.pencil")
+                    }
+                }
+            }
+            .navigationDestination(item: $openThread) { addr in
+                ThreadView(addr: addr)
+            }
+            .sheet(isPresented: $showNew) {
+                NewMessageSheet { number in openThread = number }
+            }
+        }
+    }
+}
+
+struct ConversationRow: View {
+    let conversation: Conversation
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(conversation.title)
+                    .font(.headline)
+                    .lineLimit(1)
+                Spacer()
+                Text(shortDate(conversation.last.date))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let code = conversation.last.otp {
+                Text(code)
+                    .font(.system(.callout, design: .monospaced).bold())
+                    .foregroundStyle(.tint)
+            }
+            Text(conversation.last.body)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+struct NewMessageSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var number = ""
+    let onStart: (String) -> Void
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Phone number", text: $number)
+                    .keyboardType(.phonePad)
+                Button("Start conversation") {
+                    let chosen = number
+                    dismiss()
+                    // Let the sheet finish closing before pushing the thread.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { onStart(chosen) }
+                }
+                .disabled(AppModel.cleanNumber(number).isEmpty)
+            }
+            .navigationTitle("New message")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}
+
+struct ThreadView: View {
+    @Environment(AppModel.self) private var model
+    let addr: String
+    @State private var text = ""
+    @State private var chosenSim: Int?
+
+    var body: some View {
+        let items = model.messages(for: addr)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 8) {
+                    ForEach(items) { sms in
+                        Bubble(sms: sms, failed: model.failedMessageIDs.contains(sms.id))
+                            .id(sms.id)
+                    }
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+            }
+            .onAppear { DispatchQueue.main.async { scrollToEnd(proxy) } }
+            .onChange(of: items.count) { _, _ in scrollToEnd(proxy) }
+        }
+        .navigationTitle(model.title(forAddress: addr))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { model.dial(addr) } label: {
+                    Image(systemName: "phone")
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) { composer }
+    }
+
+    private var composer: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            if model.sims.count > 1 {
+                Menu {
+                    ForEach(model.sims) { sim in
+                        Button("\(sim.label) \(sim.carrier)") { chosenSim = sim.sub }
+                    }
+                } label: {
+                    Image(systemName: "simcard").font(.title3)
+                }
+            }
+            TextField("Message", text: $text, axis: .vertical)
+                .lineLimit(1...5)
+                .textFieldStyle(.roundedBorder)
+            Button { send() } label: {
+                Image(systemName: "arrow.up.circle.fill").font(.title)
+            }
+            .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private func send() {
+        model.sendSms(to: addr, body: text, sub: chosenSim ?? model.defaultSim)
+        text = ""
+    }
+
+    private func scrollToEnd(_ proxy: ScrollViewProxy) {
+        guard let last = model.messages(for: addr).last else { return }
+        proxy.scrollTo(last.id, anchor: .bottom)
+    }
+}
+
+struct Bubble: View {
+    let sms: Sms
+    let failed: Bool
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 4) {
+            if !sms.incoming { Spacer(minLength: 40) }
+            if failed {
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+            }
+            VStack(alignment: sms.incoming ? .leading : .trailing, spacing: 6) {
+                Text(sms.body)
+                    .textSelection(.enabled)
+                if let code = sms.otp {
+                    Button {
+                        UIPasteboard.general.string = code
+                    } label: {
+                        Label("Copy code \(code)", systemImage: "doc.on.doc")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .tint(sms.incoming ? Color.accentColor : Color.white)
+                }
+                Text(shortDate(sms.date))
+                    .font(.caption2)
+                    .foregroundStyle(sms.incoming ? Color.secondary : Color.white.opacity(0.8))
+            }
+            .padding(10)
+            .background(
+                sms.incoming ? Color(.secondarySystemBackground) : Color.accentColor,
+                in: RoundedRectangle(cornerRadius: 16)
+            )
+            .foregroundStyle(sms.incoming ? Color.primary : Color.white)
+            if sms.incoming { Spacer(minLength: 40) }
+        }
+        .frame(maxWidth: .infinity, alignment: sms.incoming ? .leading : .trailing)
+    }
+}
