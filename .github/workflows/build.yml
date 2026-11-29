@@ -1,0 +1,55 @@
+name: Build iOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate the Xcode project
+        run: xcodegen generate
+
+      - name: Build (unsigned)
+        shell: bash
+        run: |
+          xcodebuild \
+            -project TwinLine.xcodeproj \
+            -scheme TwinLine \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | tail -n 60
+
+      - name: Package the IPA files
+        run: |
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          rm -rf Payload && mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qr TwinLine.ipa Payload
+          # Second copy without the Dynamic Island extension, for sideloading problems.
+          rm -rf Payload/*/PlugIns
+          zip -qr TwinLine-lite.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TwinLine-ipa
+          path: |
+            TwinLine.ipa
+            TwinLine-lite.ipa
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: build-log
+          path: build.log
