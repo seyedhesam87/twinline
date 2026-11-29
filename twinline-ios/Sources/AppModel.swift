@@ -316,7 +316,6 @@ final class AppModel {
                 call.connectedAt = call.connectedAt ?? Date()
                 activeCall = call
             }
-            }
             callManager.reportActive()
             refreshActivity()
 
