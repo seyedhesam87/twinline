@@ -4,17 +4,26 @@ struct MessagesView: View {
     @Environment(AppModel.self) private var model
     @State private var showNew = false
     @State private var openThread: String?
+    @State private var query = ""
 
     var body: some View {
-        let conversations = model.conversations()
+        let conversations = model.conversations().filter {
+            query.isEmpty
+                || $0.title.localizedCaseInsensitiveContains(query)
+                || $0.last.body.localizedCaseInsensitiveContains(query)
+        }
         NavigationStack {
             Group {
                 if conversations.isEmpty {
-                    ContentUnavailableView(
-                        "No messages yet",
-                        systemImage: "message",
-                        description: Text("Texts that arrive on the other phone show up here.")
-                    )
+                    if query.isEmpty {
+                        ContentUnavailableView(
+                            "No messages yet",
+                            systemImage: "message",
+                            description: Text("Texts that arrive on the other phone show up here.")
+                        )
+                    } else {
+                        ContentUnavailableView.search(text: query)
+                    }
                 } else {
                     List(conversations) { conversation in
                         NavigationLink {
@@ -24,10 +33,12 @@ struct MessagesView: View {
                         }
                     }
                     .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
                     .animation(.smooth, value: conversations.map(\.id))
                 }
             }
             .animation(.smooth, value: conversations.isEmpty)
+            .searchable(text: $query, prompt: "Search messages")
             .navigationTitle("Messages")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -50,6 +61,13 @@ struct ConversationRow: View {
     let conversation: Conversation
 
     var body: some View {
+        HStack(spacing: 12) {
+            Avatar(text: conversation.title)
+            content
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(conversation.title)

@@ -39,6 +39,7 @@ struct ContactsView: View {
                         }
                     }
                     .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
                     .searchable(text: $query, prompt: "Search")
                 }
             }

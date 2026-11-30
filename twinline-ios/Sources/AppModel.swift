@@ -381,9 +381,10 @@ final class AppModel {
         var alert: (title: String, body: String)?
         for sms in added where sms.incoming {
             let who = sms.name ?? name(for: sms.addr) ?? sms.addr
-            notifier.notify(title: who, body: sms.body)
+            notifier.notify(title: who, body: AppTheme.shared.hidePreviews ? String(localized: "New message") : sms.body)
             if let code = sms.otp {
                 lastCode = LastCode(code: code, from: who, at: Date())
+                if AppTheme.shared.autoCopyCode && isForeground { UIPasteboard.general.string = code }
                 alert = (title: who, body: code)
             }
         }

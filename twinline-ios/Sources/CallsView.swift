@@ -18,6 +18,7 @@ struct CallsView: View {
                         CallRow(call: call)
                     }
                     .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
                     .animation(.smooth, value: model.calls.map(\.id))
                 }
             }

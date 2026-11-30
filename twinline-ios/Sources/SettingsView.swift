@@ -4,6 +4,9 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var confirmUnpair = false
 
+    private var theme: AppTheme { AppTheme.shared }
+    private var bind: Bindable<AppTheme> { Bindable(AppTheme.shared) }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -24,6 +27,44 @@ struct SettingsView: View {
                     }
                     Button("Sync now") { model.syncAll() }
                         .disabled(model.link != .linked)
+                }
+
+                Section("Appearance") {
+                    Picker("Theme", selection: bind.mode) {
+                        ForEach(AppTheme.Mode.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    HStack(spacing: 12) {
+                        ForEach(AppTheme.accents) { accent in
+                            Button {
+                                withAnimation(.spring(duration: 0.3, bounce: 0.4)) { AppTheme.shared.accentID = accent.id }
+                            } label: {
+                                Circle()
+                                    .fill(accent.color.gradient)
+                                    .frame(width: 30, height: 30)
+                                    .overlay {
+                                        if AppTheme.shared.accentID == accent.id {
+                                            Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(.white)
+                                        }
+                                    }
+                                    .scaleEffect(AppTheme.shared.accentID == accent.id ? 1.15 : 1)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .sensoryFeedback(.selection, trigger: AppTheme.shared.accentID)
+                    Toggle("Pure black in dark mode", isOn: bind.pureBlack)
+                }
+
+                Section {
+                    Toggle("Lock with Face ID", isOn: bind.appLock)
+                    Toggle("Hide message text in notifications", isOn: bind.hidePreviews)
+                    Toggle("Copy verification codes automatically", isOn: bind.autoCopyCode)
+                } header: {
+                    Text("Privacy")
+                } footer: {
+                    Text("Face ID locks the app when you leave it. Copying a code only works while the app is open.")
                 }
 
                 if !model.sims.isEmpty {
@@ -82,6 +123,8 @@ struct SettingsView: View {
                     Button("Unpair", role: .destructive) { confirmUnpair = true }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background { AppBackground() }
             .animation(.smooth, value: model.liveActivityEnabled)
             .navigationTitle("Settings")
             .confirmationDialog("Unpair from the Android phone?", isPresented: $confirmUnpair, titleVisibility: .visible) {

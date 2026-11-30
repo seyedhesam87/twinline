@@ -2,3 +2,4 @@
 "NSBluetoothAlwaysUsageDescription" = "این برنامه برای ارتباط با گوشی اندروید شما از بلوتوث استفاده می‌کند.";
 "NSCameraUsageDescription" = "دوربین فقط برای اسکن کد اتصال استفاده می‌شود.";
 "NSMicrophoneUsageDescription" = "میکروفون برای حرف زدن در تماس‌های گوشی دیگر استفاده می‌شود.";
+"NSFaceIDUsageDescription" = "برای باز کردن قفل پیام‌هایت از Face ID استفاده می‌شود.";

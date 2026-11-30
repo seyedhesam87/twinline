@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppTheme.self) private var theme
 
     var body: some View {
         Group {
@@ -11,7 +12,15 @@ struct RootView: View {
                 MainTabs()
             }
         }
-        .tint(Color(red: 0.06, green: 0.46, blue: 0.43))
+        .background { AppBackground() }
+        .tint(theme.accent)
+        .preferredColorScheme(theme.mode.scheme)
+        .overlay {
+            if theme.locked || theme.shielded {
+                if theme.locked { LockView() } else { AppBackground() }
+            }
+        }
+        .animation(.smooth, value: theme.locked)
         .animation(.smooth(duration: 0.4), value: model.pairing == nil)
         .alert("Something went wrong", isPresented: errorShown) {
             Button("OK", role: .cancel) {}

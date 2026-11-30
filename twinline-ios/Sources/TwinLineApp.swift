@@ -14,11 +14,15 @@ struct TwinLineApp: App {
         WindowGroup {
             RootView()
                 .environment(AppModel.shared)
+                .environment(AppTheme.shared)
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
+                AppTheme.shared.shielded = false
                 AppModel.shared.appBecameActive()
             } else {
+                AppTheme.shared.shielded = AppTheme.shared.appLock
+                if phase == .background { AppTheme.shared.appWentToBackground() }
                 AppModel.shared.appLeftForeground()
             }
         }
