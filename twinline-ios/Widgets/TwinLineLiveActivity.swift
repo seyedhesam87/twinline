@@ -47,6 +47,36 @@ private extension TwinLineAttributes.ContentState {
     }
 }
 
+private struct ConnectionGlyph: View {
+    let linked: Bool
+    var body: some View {
+        Image(systemName: linked ? "link.circle.fill" : "link.slash.circle.fill")
+            .symbolRenderingMode(.hierarchical)
+            .foregroundStyle(linked ? accent : .secondary)
+            .contentTransition(.symbolEffect(.replace))
+            .accessibilityLabel(linked ? "Connected" : "Disconnected")
+    }
+}
+
+private struct ActivityGlyph: View {
+    let state: TwinLineAttributes.ContentState
+    var body: some View {
+        Group {
+            if state.callState == "ringing" {
+                Image(systemName: "phone.arrow.down.left.fill").foregroundStyle(.green)
+                    .symbolEffect(.pulse, options: .repeating, isActive: true)
+            } else if state.callState == "active" {
+                Image(systemName: "phone.fill").foregroundStyle(.green)
+            } else if state.code != nil {
+                Image(systemName: "lock.shield.fill").foregroundStyle(accent)
+            } else {
+                ConnectionGlyph(linked: state.linked)
+            }
+        }
+        .accessibilityHidden(false)
+    }
+}
+
 private struct BatteryBadge: View {
     let state: TwinLineAttributes.ContentState
     var showsText = true
@@ -54,7 +84,9 @@ private struct BatteryBadge: View {
     var body: some View {
         HStack(spacing: 3) {
             Image(systemName: state.linked ? state.batterySymbol : "antenna.radiowaves.left.and.right.slash")
+                .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(state.linked ? state.batteryColor : .secondary)
+                .contentTransition(.symbolEffect(.replace))
             if showsText, state.linked, let battery = state.battery {
                 Text("\(battery)")
                     .font(.system(.caption, design: .rounded).weight(.semibold))
@@ -69,10 +101,11 @@ private struct SignalBars: View {
     let sim: TwinLineAttributes.SimSignal
 
     var body: some View {
-        Image(systemName: sim.inService ? "cellularbars" : "cellularbars", variableValue: sim.inService ? Double(sim.level) / 4 : 0)
+        Image(systemName: sim.inService ? "cellularbars" : "antenna.radiowaves.left.and.right.slash", variableValue: sim.inService ? Double(sim.level) / 4 : 0)
             .symbolRenderingMode(.hierarchical)
-            .foregroundStyle(sim.inService ? Color.primary : Color.secondary)
+            .foregroundStyle(sim.inService ? (sim.level <= 1 ? Color.orange : Color.primary) : Color.secondary)
             .contentTransition(.symbolEffect(.replace))
+            .accessibilityLabel(sim.inService ? "SIM \(sim.slot + 1), signal \(sim.level) of 4" : "SIM \(sim.slot + 1), no service")
     }
 }
 
@@ -164,9 +197,15 @@ private struct CompactTrailing: View {
         if state.callState == "active", let start = state.callStart {
             CallTimer(start: start).font(.caption).frame(width: 46)
         } else if state.callState == "ringing" {
-            Image(systemName: "phone.arrow.down.left.fill").foregroundStyle(.green)
+            Image(systemName: "phone.arrow.down.left.fill")
+                .foregroundStyle(.green)
+                .symbolEffect(.pulse, options: .repeating, isActive: true)
         } else if let code = state.code {
-            Text(code).font(Font.system(.caption, design: .monospaced).bold())
+            HStack(spacing: 3) {
+                Image(systemName: "lock.shield.fill").foregroundStyle(accent)
+                Text(code).font(Font.system(.caption, design: .monospaced).bold())
+            }
+            .contentTransition(.numericText())
         } else if state.showSignal {
             HStack(spacing: 2) {
                 ForEach(state.sims.prefix(2), id: \.slot) { SignalBars(sim: $0).font(.caption2) }
@@ -185,11 +224,12 @@ struct TwinLineLiveActivity: Widget {
             let state = context.state
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    if state.showBattery {
+                    if state.callState != nil || state.code != nil {
+                        ActivityGlyph(state: state)
+                    } else if state.showBattery {
                         BatteryBadge(state: state).font(.title3)
                     } else {
-                        Image(systemName: state.linked ? "link" : "antenna.radiowaves.left.and.right.slash")
-                            .foregroundStyle(accent)
+                        ConnectionGlyph(linked: state.linked)
                     }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
@@ -201,9 +241,20 @@ struct TwinLineLiveActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.center) {
                     if state.inCall || state.showsCode {
-                        Text(state.headline)
-                            .font(state.showsCode ? Font.system(.title2, design: .monospaced).bold() : Font.headline)
-                            .lineLimit(1)
+                        VStack(spacing: 2) {
+                            Text(state.headline)
+                                .font(state.showsCode ? Font.system(.title2, design: .monospaced).bold() : Font.headline)
+                                .lineLimit(1)
+                            if state.showsCode {
+                                Label("Verification code", systemImage: "lock.shield.fill")
+                                    .font(.system(size: 9, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    } else {
+                        Label(state.linked ? "Connected" : "Disconnected", systemImage: state.linked ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(state.linked ? .green : .secondary)
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
@@ -222,18 +273,22 @@ struct TwinLineLiveActivity: Widget {
                     }
                 }
             } compactLeading: {
-                if state.showBattery {
+                if state.callState != nil || state.code != nil {
+                    ActivityGlyph(state: state)
+                } else if state.showBattery {
                     BatteryBadge(state: state)
                 } else {
-                    Image(systemName: state.linked ? "link" : "antenna.radiowaves.left.and.right.slash").foregroundStyle(accent)
+                    ConnectionGlyph(linked: state.linked)
                 }
             } compactTrailing: {
                 CompactTrailing(state: state)
             } minimal: {
-                if state.showBattery {
+                if state.callState != nil || state.code != nil {
+                    ActivityGlyph(state: state)
+                } else if state.showBattery {
                     BatteryBadge(state: state, showsText: false)
                 } else {
-                    Image(systemName: "link").foregroundStyle(accent)
+                    ConnectionGlyph(linked: state.linked)
                 }
             }
             .keylineTint(accent)

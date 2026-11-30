@@ -115,7 +115,12 @@ final class AppModel {
             guard let self else { return }
             let wasLinked = self.link == .linked
             self.link = state
-            if wasLinked != (state == .linked) { self.refreshActivity() }
+            if wasLinked != (state == .linked) {
+                self.refreshActivity()
+                if self.isForeground {
+                    UINotificationFeedbackGenerator().notificationOccurred(state == .linked ? .success : .warning)
+                }
+            }
         }
         ble.onLinked = { [weak self] name in self?.handleLinked(name) }
         ble.onUnlinked = { [weak self] in self?.handleUnlinked() }
@@ -381,7 +386,14 @@ final class AppModel {
         var alert: (title: String, body: String)?
         for sms in added where sms.incoming {
             let who = sms.name ?? name(for: sms.addr) ?? sms.addr
-            notifier.notify(title: who, body: AppTheme.shared.hidePreviews ? String(localized: "New message") : sms.body)
+            notifier.notify(
+                title: who,
+                body: AppTheme.shared.hidePreviews ? String(localized: "New message") : sms.body,
+                code: sms.otp
+            )
+            if isForeground {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
             if let code = sms.otp {
                 lastCode = LastCode(code: code, from: who, at: Date())
                 if AppTheme.shared.autoCopyCode && isForeground { UIPasteboard.general.string = code }
