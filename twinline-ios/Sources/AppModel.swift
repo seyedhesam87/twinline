@@ -297,7 +297,7 @@ final class AppModel {
                 audioTimer?.invalidate()
                 audioTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
                     guard let self else { return }
-                    self.audioStats = "heard \(self.callAudio.packetsIn) packets, sent \(self.callAudio.packetsOut)"
+                    self.audioStats = "heard \(self.callAudio.packetsIn) packets, sent \(self.callAudio.packetsOut). " + self.callAudio.debugText
                 }
             } catch {
                 audioOn = false

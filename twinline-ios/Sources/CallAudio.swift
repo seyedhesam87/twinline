@@ -58,6 +58,16 @@ final class CallAudio {
 
     private(set) var packetsIn = 0
     private(set) var packetsOut = 0
+    /// For the diagnostics line in Settings.
+    private(set) var tapCalls = 0
+    private(set) var restarts = 0
+    private var configObserver: NSObjectProtocol?
+
+    var debugText: String {
+        let f = engine.inputNode.outputFormat(forBus: 0)
+        return "engine \(engine.isRunning ? "running" : "STOPPED"), mic \(Int(f.sampleRate)) Hz/\(f.channelCount) ch, "
+            + "mic callbacks \(tapCalls), restarts \(restarts)"
+    }
 
     func start() throws {
         guard !running else { return }
@@ -89,20 +99,40 @@ final class CallAudio {
         engine.attach(node)
         engine.connect(node, to: engine.mainMixerNode, format: format)
 
+        tapCalls = 0; restarts = 0
+        installTap()
+
+        engine.prepare()
+        try engine.start()
+        running = true
+
+        // iOS stops the engine when the route or the voice processing settings change under
+        // it. Put the microphone tap back and start again instead of staying silent.
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self] _ in
+            guard let self, self.running else { return }
+            self.restarts += 1
+            self.engine.inputNode.removeTap(onBus: 0)
+            self.installTap()
+            self.engine.prepare()
+            try? self.engine.start()
+        }
+    }
+
+    private func installTap() {
         let input = engine.inputNode
         let inputFormat = input.outputFormat(forBus: 0)
         input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
             self?.handleMic(buffer)
         }
-
-        engine.prepare()
-        try engine.start()
-        running = true
     }
 
     func stop() {
         guard running else { return }
         running = false
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+        configObserver = nil
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         if let source {
@@ -129,6 +159,7 @@ final class CallAudio {
     // MARK: Microphone
 
     private func handleMic(_ buffer: AVAudioPCMBuffer) {
+        tapCalls += 1
         guard let channel = buffer.floatChannelData?[0] else { return }
         let count = Int(buffer.frameLength)
         let ratio = buffer.format.sampleRate / 8000
