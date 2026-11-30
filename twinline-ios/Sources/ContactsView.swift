@@ -14,6 +14,10 @@ struct ContactsView: View {
         }
     }
 
+    private var favoriteContacts: [Contact] {
+        model.contacts.filter { model.favorites.contains($0.id) }
+    }
+
     private func letter(of name: String) -> String {
         guard let c = name.first(where: { $0.isLetter || $0.isNumber }), c.isLetter else { return "#" }
         return String(c).uppercased()
@@ -49,6 +53,9 @@ struct ContactsView: View {
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 10, pinnedViews: [.sectionHeaders]) {
+                            if query.isEmpty, !favoriteContacts.isEmpty {
+                                FavoritesStrip(contacts: favoriteContacts)
+                            }
                             ForEach(sections) { section in
                                 Section {
                                     ForEach(section.items) { contact in
@@ -127,6 +134,14 @@ struct ContactRow: View {
             }
         }
         .rowCard()
+        .contextMenu {
+            Button {
+                withAnimation(.spring(duration: 0.4, bounce: 0.3)) { model.toggleFavorite(contact.id) }
+            } label: {
+                Label(model.favorites.contains(contact.id) ? "Remove from favorites" : "Add to favorites",
+                      systemImage: model.favorites.contains(contact.id) ? "star.slash" : "star")
+            }
+        }
     }
 }
 
@@ -150,6 +165,9 @@ struct ContactDetail: View {
                     HStack(spacing: 12) {
                         bigAction("message.fill", "Message") { thread = first }
                         bigAction("phone.fill", "Call") { model.dial(first) }
+                        bigAction(model.favorites.contains(contact.id) ? "star.fill" : "star", "Favorite") {
+                            withAnimation(.spring(duration: 0.4, bounce: 0.3)) { model.toggleFavorite(contact.id) }
+                        }
                     }
                 }
 
@@ -190,5 +208,46 @@ struct ContactDetail: View {
             .liquidGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
         }
         .buttonStyle(KeyPressStyle())
+    }
+}
+
+/// Round shortcuts to favorite people: tap to call.
+struct FavoritesStrip: View {
+    @Environment(AppModel.self) private var model
+    let contacts: [Contact]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SectionLabel(text: String(localized: "Favorites"))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 14) {
+                    ForEach(contacts) { contact in
+                        Button {
+                            if let number = contact.nums.first { model.dial(number) }
+                        } label: {
+                            VStack(spacing: 5) {
+                                Avatar(text: contact.name, size: 58)
+                                    .overlay(alignment: .bottomTrailing) {
+                                        Image(systemName: "phone.fill")
+                                            .font(.system(size: 9, weight: .bold))
+                                            .foregroundStyle(.white)
+                                            .frame(width: 20, height: 20)
+                                            .background(Color.green.gradient, in: Circle())
+                                    }
+                                Text(contact.name.split(separator: " ").first.map(String.init) ?? contact.name)
+                                    .font(.caption2.weight(.medium))
+                                    .lineLimit(1)
+                                    .frame(width: 64)
+                            }
+                        }
+                        .buttonStyle(KeyPressStyle())
+                        .transition(.scale.combined(with: .opacity))
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+            }
+        }
+        .animation(.spring(duration: 0.4, bounce: 0.3), value: contacts.map(\.id))
     }
 }

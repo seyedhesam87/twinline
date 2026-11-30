@@ -99,6 +99,29 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    notifyToggle("New message notifications", "Messages", model.notifyMessages)
+                    notifyToggle("Missed calls", "Missed", model.notifyMissed)
+                    notifyToggle("Android battery is low", "Battery", model.notifyBattery)
+                    notifyToggle("Android phone left behind", "Away", model.notifyAway)
+                } header: {
+                    Text("Notifications")
+                } footer: {
+                    Text("Pull down on a message notification to reply, copy its code or mark it as read without opening the app. \"Left behind\" warns you when the Android phone has been out of reach for 90 seconds.")
+                }
+
+                Section {
+                    NavigationLink {
+                        TemplatesEditor()
+                    } label: {
+                        LabeledContent("Quick replies") { Text("\(model.templates.count)") }
+                    }
+                } header: {
+                    Text("Messages")
+                } footer: {
+                    Text("Ready-made replies shown above the keyboard in a chat.")
+                }
+
+                Section {
                     Toggle("Lock with Face ID", isOn: bind.appLock)
                     Toggle("Hide message text in notifications", isOn: bind.hidePreviews)
                     Toggle("Copy verification codes automatically", isOn: bind.autoCopyCode)
@@ -179,6 +202,10 @@ struct SettingsView: View {
             .transition(.opacity.combined(with: .move(edge: .top)))
     }
 
+    private func notifyToggle(_ title: LocalizedStringKey, _ key: String, _ value: Bool) -> some View {
+        Toggle(title, isOn: Binding(get: { value }, set: { model.setNotify(key, $0) }))
+    }
+
     private var simBinding: Binding<Int> {
         Binding(get: { model.defaultSim }, set: { model.setDefaultSim($0) })
     }
@@ -195,5 +222,46 @@ struct SettingsView: View {
         case .bluetoothOff: return "Bluetooth is off"
         case .unauthorized: return "Bluetooth not allowed"
         }
+    }
+}
+
+struct TemplatesEditor: View {
+    @Environment(AppModel.self) private var model
+    @State private var draft = ""
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(model.templates, id: \.self) { Text($0) }
+                    .onDelete { offsets in
+                        var list = model.templates
+                        list.remove(atOffsets: offsets)
+                        withAnimation(.smooth) { model.setTemplates(list) }
+                    }
+                    .onMove { from, to in
+                        var list = model.templates
+                        list.move(fromOffsets: from, toOffset: to)
+                        model.setTemplates(list)
+                    }
+            }
+            Section {
+                HStack {
+                    TextField("New quick reply", text: $draft)
+                    Button {
+                        let t = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !t.isEmpty else { return }
+                        withAnimation(.smooth) { model.setTemplates(model.templates + [t]) }
+                        draft = ""
+                    } label: {
+                        Image(systemName: "plus.circle.fill")
+                    }
+                    .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background { AppBackground() }
+        .navigationTitle("Quick replies")
+        .toolbar { EditButton() }
     }
 }

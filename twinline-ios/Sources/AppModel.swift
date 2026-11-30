@@ -67,6 +67,20 @@ final class AppModel {
     var audioStats = "-"
     var audioWhy = "-"
 
+    // Conversation extras (kept on this iPhone only)
+    var pinned: Set<String> = []
+    var muted: Set<String> = []
+    var unread: [String: Int] = [:]
+    var favorites: Set<Int64> = []
+    var templates: [String] = []
+    var notifyMessages = true
+    var notifyBattery = true
+    var notifyAway = true
+    var notifyMissed = true
+    var openThreadKey: String?
+    /// Set when a notification is tapped; the Messages tab opens this conversation.
+    var pendingOpen: String?
+
     @ObservationIgnored private let ble = BLEClient()
     @ObservationIgnored private let callManager = CallManager()
     @ObservationIgnored private let notifier = Notifier()
@@ -85,6 +99,8 @@ final class AppModel {
     @ObservationIgnored private var sendRequests: [String: String] = [:]
     @ObservationIgnored private var lastCode: LastCode?
     @ObservationIgnored private var isForeground = false
+    @ObservationIgnored private var awayWork: DispatchWorkItem?
+    @ObservationIgnored private var batteryAlerted = false
 
     private init() {
         let snapshot = Persistence.load()
@@ -102,7 +118,12 @@ final class AppModel {
         androidSpeaker = UserDefaults.standard.object(forKey: "androidSpeaker") as? Bool ?? true
         pairing = PairingStore.load()
         rebuildContactIndex()
+        loadExtras()
         notifier.setup()
+        notifier.onReply = { [weak self] addr, text in self?.replyFromNotification(addr, text) }
+        notifier.onRead = { [weak self] addr in self?.markRead(addr) }
+        notifier.onCall = { [weak self] addr in self?.dial(addr) }
+        notifier.onOpen = { [weak self] addr in self?.pendingOpen = addr }
         wireCalls()
         wireBLE()
         if let pairing { ble.start(pairing: pairing) }
@@ -182,6 +203,12 @@ final class AppModel {
         contactIndex = [:]
         activeCall = nil
         lastCode = nil
+        pinned = []
+        muted = []
+        unread = [:]
+        favorites = []
+        saveExtras()
+        notifier.setBadge(0)
         battery = nil
         charging = false
         simSignals = []
@@ -302,12 +329,25 @@ final class AppModel {
     // MARK: Link events
 
     private func handleLinked(_ name: String?) {
+        awayWork?.cancel()
         if let name { androidName = name }
         refreshActivity()
         syncAll()
     }
 
     private func handleUnlinked() {
+        awayWork?.cancel()
+        if notifyAway {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.link != .linked else { return }
+                self.notifier.notify(
+                    title: String(localized: "Android phone is out of reach"),
+                    body: String(localized: "Did you leave it behind?"),
+                    urgent: true)
+            }
+            awayWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 90, execute: work)
+        }
         callInfo = nil
         if activeCall != nil {
             activeCall = nil
@@ -381,13 +421,27 @@ final class AppModel {
         var alert: (title: String, body: String)?
         for sms in added where sms.incoming {
             let who = sms.name ?? name(for: sms.addr) ?? sms.addr
-            notifier.notify(title: who, body: AppTheme.shared.hidePreviews ? String(localized: "New message") : sms.body)
+            let key = Self.key(for: sms.addr)
+            let watching = isForeground && openThreadKey == key
+            if !watching { unread[key, default: 0] += 1 }
+            if notifyMessages, !muted.contains(key), !watching {
+                notifier.notify(
+                    title: who,
+                    body: AppTheme.shared.hidePreviews ? String(localized: "New message") : sms.body,
+                    category: sms.otp != nil ? "smsCode" : "sms",
+                    thread: key,
+                    info: ["addr": sms.addr, "code": sms.otp ?? ""],
+                    badge: totalUnread
+                )
+            }
             if let code = sms.otp {
                 lastCode = LastCode(code: code, from: who, at: Date())
                 if AppTheme.shared.autoCopyCode && isForeground { UIPasteboard.general.string = code }
                 alert = (title: who, body: code)
             }
         }
+        saveExtras()
+        notifier.setBadge(totalUnread)
         if let alert {
             refreshActivity(alert: alert)
             // Take the code off the Dynamic Island again after a while.
@@ -428,6 +482,19 @@ final class AppModel {
             )
         }
         refreshActivity()
+        if let level = battery {
+            if level <= 15, !charging, !batteryAlerted {
+                batteryAlerted = true
+                if notifyBattery {
+                    notifier.notify(
+                        title: String(localized: "Android battery is low"),
+                        body: "\(level)%",
+                        urgent: true)
+                }
+            } else if level > 25 || charging {
+                batteryAlerted = false
+            }
+        }
     }
 
     private func handleCall(_ message: [String: Any]) {
@@ -493,6 +560,13 @@ final class AppModel {
                     incoming: call.incoming,
                     missed: call.incoming && !call.answered
                 )
+                if record.missed, notifyMissed {
+                    notifier.notify(
+                        title: String(localized: "Missed call"),
+                        body: record.name ?? record.number,
+                        category: "missed",
+                        info: ["addr": record.number])
+                }
                 calls.insert(record, at: 0)
                 if calls.count > 500 { calls.removeLast(calls.count - 500) }
                 scheduleSave()
@@ -596,7 +670,126 @@ final class AppModel {
             .map { key, items in
                 Conversation(id: key, addr: items[items.count - 1].addr, title: title(for: items), messages: items)
             }
-            .sorted { $0.last.ts > $1.last.ts }
+            .sorted {
+                let a = pinned.contains($0.id), b = pinned.contains($1.id)
+                if a != b { return a }
+                return $0.last.ts > $1.last.ts
+            }
+    }
+
+    // MARK: Conversation extras
+
+    var totalUnread: Int { unread.values.reduce(0, +) }
+
+    func unreadCount(_ key: String) -> Int { unread[key] ?? 0 }
+
+    func markRead(_ addr: String) {
+        let key = Self.key(for: addr)
+        if unread[key] != nil {
+            unread[key] = nil
+            saveExtras()
+        }
+        notifier.clear(thread: key)
+        notifier.setBadge(totalUnread)
+    }
+
+    func markAllRead() {
+        unread = [:]
+        saveExtras()
+        notifier.setBadge(0)
+    }
+
+    func togglePin(_ key: String) {
+        if pinned.contains(key) { pinned.remove(key) } else { pinned.insert(key) }
+        saveExtras()
+    }
+
+    func toggleMute(_ key: String) {
+        if muted.contains(key) { muted.remove(key) } else { muted.insert(key) }
+        saveExtras()
+    }
+
+    func toggleFavorite(_ id: Int64) {
+        if favorites.contains(id) { favorites.remove(id) } else { favorites.insert(id) }
+        saveExtras()
+    }
+
+    func deleteConversation(_ key: String) {
+        messages.removeAll { Self.key(for: $0.addr) == key }
+        unread[key] = nil
+        pinned.remove(key)
+        muted.remove(key)
+        saveExtras()
+        scheduleSave()
+        notifier.setBadge(totalUnread)
+    }
+
+    func deleteMessage(_ id: String) {
+        messages.removeAll { $0.id == id }
+        scheduleSave()
+    }
+
+    /// The newest verification codes, for the codes screen.
+    func recentCodes() -> [Sms] {
+        Array(messages.filter { $0.otp != nil && $0.incoming }.sorted { $0.ts > $1.ts }.prefix(40))
+    }
+
+    func setNotify(_ name: String, _ on: Bool) {
+        switch name {
+        case "Messages": notifyMessages = on
+        case "Battery": notifyBattery = on
+        case "Away": notifyAway = on
+        default: notifyMissed = on
+        }
+        UserDefaults.standard.set(on, forKey: "notify" + name)
+    }
+
+    func setTemplates(_ list: [String]) {
+        templates = list
+        saveExtras()
+    }
+
+    private func replyFromNotification(_ addr: String, _ text: String) {
+        let task = UIApplication.shared.beginBackgroundTask(withName: "reply")
+        let sub = defaultSim
+        if ble.isLinked {
+            sendSms(to: addr, body: text, sub: sub)
+            markRead(addr)
+        } else {
+            notifier.notify(
+                title: String(localized: "Reply not sent"),
+                body: String(localized: "The other phone is out of reach."))
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            UIApplication.shared.endBackgroundTask(task)
+        }
+    }
+
+    private func loadExtras() {
+        let d = UserDefaults.standard
+        pinned = Set(d.stringArray(forKey: "pinned") ?? [])
+        muted = Set(d.stringArray(forKey: "muted") ?? [])
+        unread = (d.dictionary(forKey: "unread") as? [String: Int]) ?? [:]
+        favorites = Set(((d.array(forKey: "favorites") as? [Int]) ?? []).map { Int64($0) })
+        templates = d.stringArray(forKey: "templates") ?? [
+            String(localized: "OK, thanks"),
+            String(localized: "I'll call you back soon"),
+            String(localized: "I'm busy right now"),
+            String(localized: "On my way"),
+        ]
+        notifyMessages = d.object(forKey: "notifyMessages") as? Bool ?? true
+        notifyBattery = d.object(forKey: "notifyBattery") as? Bool ?? true
+        notifyAway = d.object(forKey: "notifyAway") as? Bool ?? true
+        notifyMissed = d.object(forKey: "notifyMissed") as? Bool ?? true
+    }
+
+    private func saveExtras() {
+        let d = UserDefaults.standard
+        d.set(Array(pinned), forKey: "pinned")
+        d.set(Array(muted), forKey: "muted")
+        d.set(unread, forKey: "unread")
+        d.set(favorites.map { Int($0) }, forKey: "favorites")
+        d.set(templates, forKey: "templates")
     }
 
     func messages(for addr: String) -> [Sms] {
