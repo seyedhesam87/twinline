@@ -4,9 +4,6 @@ import SwiftUI
 /// and active calls get this one.
 struct CallScreen: View {
     @Environment(AppModel.self) private var model
-    @State private var breathe = false
-    @State private var wave = false
-    @State private var tapped = 0
 
     var body: some View {
         let call = model.callInfo
@@ -17,48 +14,18 @@ struct CallScreen: View {
             )
             .ignoresSafeArea()
 
-            // Slow moving colour so the call screen does not look flat.
-            RadialGradient(
-                colors: [AppTheme.shared.accent.opacity(0.45), .clear],
-                center: wave ? UnitPoint(x: 0.25, y: 0.2) : UnitPoint(x: 0.8, y: 0.35),
-                startRadius: 20,
-                endRadius: 420
-            )
-            .ignoresSafeArea()
-            .onAppear {
-                guard AppTheme.shared.livingAnimations else { return }
-                withAnimation(.easeInOut(duration: 6).repeatForever(autoreverses: true)) { wave = true }
-            }
-
             VStack(spacing: 14) {
                 Spacer()
-                ZStack {
-                    if call?.state == "ringing" {
-                        Circle()
-                            .stroke(.white.opacity(0.25), lineWidth: 2)
-                            .frame(width: 150, height: 150)
-                            .scaleEffect(breathe ? 1.25 : 0.9)
-                            .opacity(breathe ? 0 : 0.8)
-                        Circle()
-                            .stroke(.white.opacity(0.16), lineWidth: 2)
-                            .frame(width: 150, height: 150)
-                            .scaleEffect(breathe ? 1.6 : 1)
-                            .opacity(breathe ? 0 : 0.5)
-                    }
-                    Circle()
-                        .fill(.white.opacity(0.14))
-                        .frame(width: 120, height: 120)
-                        .overlay(
-                            Text(initial(call?.title ?? ""))
-                                .font(.system(size: 52, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.white)
-                        )
-                        .scaleEffect(call?.state == "active" ? 1 : 1.04)
-                        .animation(.easeInOut(duration: 1).repeatForever(autoreverses: true), value: call?.state)
-                }
-                .onAppear {
-                    withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) { breathe = true }
-                }
+                Circle()
+                    .fill(.white.opacity(0.14))
+                    .frame(width: 120, height: 120)
+                    .overlay(
+                        Text(initial(call?.title ?? ""))
+                            .font(.system(size: 52, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white)
+                    )
+                    .scaleEffect(call?.state == "active" ? 1 : 1.04)
+                    .animation(.easeInOut(duration: 1).repeatForever(autoreverses: true), value: call?.state)
                 Text(call?.title ?? "")
                     .font(.largeTitle.weight(.semibold))
                     .foregroundStyle(.white)
@@ -102,11 +69,7 @@ struct CallScreen: View {
 
     private func roundButton(_ symbol: String, _ color: Color, _ label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
         VStack(spacing: 8) {
-            Button {
-                AppTheme.shared.tap(.medium)
-                tapped += 1
-                action()
-            } label: {
+            Button(action: action) {
                 Image(systemName: symbol)
                     .font(.title)
                     .foregroundStyle(.white)
@@ -114,7 +77,6 @@ struct CallScreen: View {
                     .background(color.gradient, in: Circle())
             }
             .buttonStyle(KeyPressStyle())
-            .sensoryFeedback(.impact(weight: .medium), trigger: tapped)
             Text(label).font(.footnote).foregroundStyle(.white.opacity(0.8))
         }
     }

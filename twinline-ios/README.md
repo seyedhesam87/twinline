@@ -9,13 +9,10 @@ SwiftUI app for the iPhone in your hand. It links over encrypted Bluetooth LE to
 - Pairing by scanning the QR code from the Android app (secret kept in the Keychain)
 - Per-connection AES-256-GCM session, same handshake as the Android side
 - Texts with one-time code extraction, copy-code button, reply with SIM choice
-- Stars, private notes per person, scheduled texts, quick replies, archive, mute, quiet hours
-- Overview hub with the latest code, statistics and a link journal; JSON backup
-- Contacts (with a frequent row), call history, keypad
+- Contacts, call history, keypad
 - Incoming calls on the iPhone's own call screen (CallKit); answer, decline and dial are forwarded to the Android phone
-- Dynamic Island and Lock Screen Live Activity: hand-drawn battery and signal glyphs, unread counter, newest-message ticker, call timer, latest code, connected-for timer, weak-signal colour. Every part can be switched off in Settings
+- Dynamic Island and Lock Screen Live Activity (link state, call with timer, latest code). Can be switched off in Settings
 - Persian and English UI (right-to-left follows the iPhone language)
-- Aurora background, 10 accent colours, three corner styles, haptics, floating glass cards
 
 ## Not possible
 
@@ -26,7 +23,9 @@ SwiftUI app for the iPhone in your hand. It links over encrypted Bluetooth LE to
 ## Build without a Mac
 
 1. Put this folder in a **public** GitHub repository (public repositories get free macOS build minutes).
-2. Actions tab, workflow **Build iOS**, Run workflow. It runs XcodeGen, builds unsigned, and uploads an artifact `TwinLine-ipa` with `TwinLine.ipa`, which includes the Dynamic Island extension. (0.2 no longer ships a lite build; if signing the extension fails, delete `PlugIns` from the .app before zipping.)
+2. Actions tab, workflow **Build iOS**, Run workflow. It runs XcodeGen, builds unsigned, and uploads an artifact `TwinLine-ipa` with two files:
+   - `TwinLine.ipa` with the Dynamic Island extension
+   - `TwinLine-lite.ipa` without it (use this if signing the extension fails)
 3. Install the IPA with Sideloadly (Windows or Mac) and your Apple ID. See `GUIDE-fa.md`.
 
 With a Mac: `brew install xcodegen && xcodegen generate`, open `TwinLine.xcodeproj`, choose your team, run.
@@ -45,7 +44,6 @@ Sources/
   LiveActivityManager.swift
   Models.swift / Persistence.swift / Notifier.swift / Format.swift
   *View.swift           SwiftUI screens
-  HubView.swift         overview, stars, notes, archive, scheduled, journal, statistics
 Shared/TwinLineAttributes.swift   used by the app and the extension
 Widgets/                          Live Activity UI (Dynamic Island, Lock Screen)
 project.yml                       XcodeGen spec

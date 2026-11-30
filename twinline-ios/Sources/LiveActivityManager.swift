@@ -9,14 +9,12 @@ import Foundation
 /// the app is opened while the phones are linked.
 final class LiveActivityManager {
     private var activity: Activity<TwinLineAttributes>?
-    /// Alerts are only worth interrupting for; the island itself is updated far more often.
-    private var lastAlert: (title: String, body: String)?
 
     func sync(
         _ state: TwinLineAttributes.ContentState,
         enabled: Bool,
         canStart: Bool,
-        alert: (title: String, body: String)? = nil
+        alert: (title: String, body: String)?
     ) {
         guard enabled, ActivityAuthorizationInfo().areActivitiesEnabled else {
             end()
@@ -28,10 +26,7 @@ final class LiveActivityManager {
         }
 
         if let current = activity, current.activityState == .active {
-            // A code or a call is what the user should see first: keep the island a little longer.
-            let stale = Date().addingTimeInterval(state.code != nil ? 600 : 900)
-            let content = ActivityContent(state: state, staleDate: stale)
-            lastAlert = alert
+            let content = ActivityContent(state: state, staleDate: nil)
             Task {
                 if let alert {
                     let configuration = AlertConfiguration(
@@ -63,7 +58,6 @@ final class LiveActivityManager {
 
     func end() {
         activity = nil
-        lastAlert = nil
         Task {
             for running in Activity<TwinLineAttributes>.activities {
                 await running.end(nil, dismissalPolicy: .immediate)
