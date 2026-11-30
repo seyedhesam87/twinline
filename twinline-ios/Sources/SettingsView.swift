@@ -70,7 +70,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Call audio")
                 } footer: {
-                    Text("Needs the Shizuku app on the Android phone, started with Wireless debugging. Your voice reaches the other person through the Android speaker and microphone, so keep the Android phone out of your bag during calls.")
+                    Text("Needs the one-time call audio setup in the Android app (Wireless debugging). Your voice reaches the other person through the Android speaker and microphone, so keep the Android phone out of your bag during calls.")
                 }
 
                 Section("Diagnostics") {
