@@ -10,6 +10,34 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    HStack(spacing: 14) {
+                        Image(systemName: model.link == .linked ? "link" : "link.badge.plus")
+                            .font(.title2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 56, height: 56)
+                            .background(
+                                (model.link == .linked ? AppTheme.shared.accent : Color.gray).gradient,
+                                in: Circle()
+                            )
+                            .contentTransition(.symbolEffect(.replace))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(model.androidName ?? model.pairing?.androidName ?? String(localized: "Android phone"))
+                                .font(.headline)
+                            Text(statusText)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if let battery = model.battery {
+                            Label("\(battery)%", systemImage: model.charging ? "battery.100.bolt" : "battery.75")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+
                 Section("Connection") {
                     LabeledContent("Status") {
                         Text(statusText)
@@ -55,6 +83,19 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity)
                     .sensoryFeedback(.selection, trigger: AppTheme.shared.accentID)
                     Toggle("Pure black in dark mode", isOn: bind.pureBlack)
+                }
+
+                Section {
+                    Picker("Message text size", selection: bind.textSize) {
+                        Text("Small").tag(0)
+                        Text("Normal").tag(1)
+                        Text("Large").tag(2)
+                    }
+                    .pickerStyle(.segmented)
+                    Toggle("Colorful contact avatars", isOn: bind.colorfulAvatars)
+                    Toggle("Show day dividers in chats", isOn: bind.showDayChips)
+                } header: {
+                    Text("Display")
                 }
 
                 Section {

@@ -49,6 +49,10 @@ final class AppTheme {
     var pureBlack: Bool { didSet { defaults.set(pureBlack, forKey: "themeBlack") } }
     var hidePreviews: Bool { didSet { defaults.set(hidePreviews, forKey: "hidePreviews") } }
     var autoCopyCode: Bool { didSet { defaults.set(autoCopyCode, forKey: "autoCopyCode") } }
+    var colorfulAvatars: Bool { didSet { defaults.set(colorfulAvatars, forKey: "colorfulAvatars") } }
+    /// 0 small, 1 normal, 2 large.
+    var textSize: Int { didSet { defaults.set(textSize, forKey: "textSize") } }
+    var showDayChips: Bool { didSet { defaults.set(showDayChips, forKey: "showDayChips") } }
     var appLock: Bool {
         didSet {
             defaults.set(appLock, forKey: "appLock")
@@ -62,6 +66,14 @@ final class AppTheme {
     var shielded = false
     private var authenticating = false
 
+    var bubbleFont: Font {
+        switch textSize {
+        case 0: return .subheadline
+        case 2: return .title3
+        default: return .body
+        }
+    }
+
     var accent: Color { Self.accents.first { $0.id == accentID }?.color ?? Self.accents[0].color }
 
     private init() {
@@ -70,6 +82,9 @@ final class AppTheme {
         pureBlack = defaults.bool(forKey: "themeBlack")
         hidePreviews = defaults.bool(forKey: "hidePreviews")
         autoCopyCode = defaults.bool(forKey: "autoCopyCode")
+        colorfulAvatars = defaults.object(forKey: "colorfulAvatars") as? Bool ?? true
+        textSize = defaults.object(forKey: "textSize") as? Int ?? 1
+        showDayChips = defaults.object(forKey: "showDayChips") as? Bool ?? true
         appLock = defaults.bool(forKey: "appLock")
         locked = defaults.bool(forKey: "appLock")
     }
@@ -117,6 +132,11 @@ struct AppBackground: View {
                 startPoint: .top,
                 endPoint: .center
             )
+            Circle()
+                .fill(theme.accent.opacity(scheme == .dark ? 0.16 : 0.10))
+                .frame(width: 340, height: 340)
+                .blur(radius: 90)
+                .offset(x: 150, y: 330)
         }
         .ignoresSafeArea()
         .animation(.smooth(duration: 0.4), value: theme.accentID)
@@ -124,17 +144,43 @@ struct AppBackground: View {
     }
 }
 
-/// Round glass avatar with the first letter of a name.
+/// Colors for the contact avatars, picked from the name so each person keeps theirs.
+enum AvatarPalette {
+    static let colors: [Color] = [
+        Color(red: 0.05, green: 0.65, blue: 0.91),
+        Color(red: 0.39, green: 0.40, blue: 0.95),
+        Color(red: 0.55, green: 0.36, blue: 0.96),
+        Color(red: 0.93, green: 0.28, blue: 0.60),
+        Color(red: 0.98, green: 0.45, blue: 0.09),
+        Color(red: 0.96, green: 0.62, blue: 0.04),
+        Color(red: 0.13, green: 0.77, blue: 0.37),
+        Color(red: 0.06, green: 0.46, blue: 0.43),
+    ]
+
+    static func color(for text: String) -> Color {
+        let sum = text.unicodeScalars.reduce(0) { ($0 &+ Int($1.value)) % 9973 }
+        return colors[sum % colors.count]
+    }
+}
+
+/// Round avatar with the first letter of a name, on a soft gradient.
 struct Avatar: View {
     let text: String
     var size: CGFloat = 44
 
     var body: some View {
+        let theme = AppTheme.shared
+        let base = theme.colorfulAvatars ? AvatarPalette.color(for: text) : theme.accent
         Text(initial)
             .font(.system(size: size * 0.42, weight: .semibold, design: .rounded))
-            .foregroundStyle(AppTheme.shared.accent)
+            .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .liquidGlass(in: Circle())
+            .background(
+                LinearGradient(colors: [base, base.opacity(0.62)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                in: Circle()
+            )
+            .overlay(Circle().strokeBorder(.white.opacity(0.28), lineWidth: 1))
+            .shadow(color: base.opacity(0.30), radius: size * 0.12, y: size * 0.06)
     }
 
     private var initial: String {

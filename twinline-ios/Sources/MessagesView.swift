@@ -16,27 +16,35 @@ struct MessagesView: View {
             Group {
                 if conversations.isEmpty {
                     if query.isEmpty {
-                        ContentUnavailableView(
-                            "No messages yet",
-                            systemImage: "message",
-                            description: Text("Texts that arrive on the other phone show up here.")
+                        EmptyState(
+                            icon: "message.fill",
+                            title: "No messages yet",
+                            text: "Texts that arrive on the other phone show up here."
                         )
                     } else {
                         ContentUnavailableView.search(text: query)
                     }
                 } else {
-                    List(conversations) { conversation in
-                        NavigationLink {
-                            ThreadView(addr: conversation.addr)
-                        } label: {
-                            ConversationRow(conversation: conversation)
+                    ScrollView {
+                        LazyVStack(spacing: 10) {
+                            ForEach(conversations) { conversation in
+                                NavigationLink {
+                                    ThreadView(addr: conversation.addr)
+                                } label: {
+                                    ConversationRow(conversation: conversation)
+                                        .rowCard()
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 4)
+                        .padding(.bottom, 24)
                     }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
                     .animation(.smooth, value: conversations.map(\.id))
                 }
             }
+            .background { AppBackground() }
             .animation(.smooth, value: conversations.isEmpty)
             .searchable(text: $query, prompt: "Search messages")
             .navigationTitle("Messages")
@@ -62,13 +70,13 @@ struct ConversationRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Avatar(text: conversation.title)
+            Avatar(text: conversation.title, size: 52)
             content
         }
     }
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text(conversation.title)
                     .font(.headline)
@@ -79,16 +87,19 @@ struct ConversationRow: View {
                     .foregroundStyle(.secondary)
             }
             if let code = conversation.last.otp {
-                Text(code)
+                Label(code, systemImage: "key.fill")
                     .font(.system(.callout, design: .monospaced).bold())
-                    .foregroundStyle(.tint)
+                    .foregroundStyle(AppTheme.shared.accent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .background(AppTheme.shared.accent.opacity(0.14), in: Capsule())
             }
             Text(conversation.last.body)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
+                .multilineTextAlignment(.leading)
         }
-        .padding(.vertical, 2)
     }
 }
 
@@ -110,6 +121,8 @@ struct NewMessageSheet: View {
                 }
                 .disabled(AppModel.cleanNumber(number).isEmpty)
             }
+            .scrollContentBackground(.hidden)
+            .background { AppBackground() }
             .navigationTitle("New message")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -136,7 +149,11 @@ struct ThreadView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 8) {
-                    ForEach(items) { sms in
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, sms in
+                        if AppTheme.shared.showDayChips,
+                           index == 0 || !Calendar.current.isDate(items[index - 1].date, inSameDayAs: sms.date) {
+                            DayChip(date: sms.date)
+                        }
                         Bubble(sms: sms, failed: model.failedMessageIDs.contains(sms.id))
                             .id(sms.id)
                             .transition(.asymmetric(
@@ -155,6 +172,7 @@ struct ThreadView: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
+        .background { AppBackground() }
         .navigationTitle(model.title(forAddress: addr))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -220,6 +238,7 @@ struct Bubble: View {
             }
             VStack(alignment: sms.incoming ? .leading : .trailing, spacing: 6) {
                 Text(sms.body)
+                    .font(AppTheme.shared.bubbleFont)
                     .textSelection(.enabled)
                 if let code = sms.otp {
                     Button {
@@ -245,10 +264,18 @@ struct Bubble: View {
                     .foregroundStyle(sms.incoming ? Color.secondary : Color.white.opacity(0.8))
             }
             .padding(10)
-            .background(
-                sms.incoming ? Color(.secondarySystemBackground) : Color.accentColor,
-                in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-            )
+            .padding(.horizontal, 4)
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+                if sms.incoming {
+                    shape.fill(.regularMaterial)
+                        .overlay(shape.strokeBorder(.white.opacity(0.10), lineWidth: 1))
+                } else {
+                    shape.fill(LinearGradient(
+                        colors: [AppTheme.shared.accent, AppTheme.shared.accent.opacity(0.78)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing))
+                }
+            }
             .foregroundStyle(sms.incoming ? Color.primary : Color.white)
             if sms.incoming { Spacer(minLength: 40) }
         }

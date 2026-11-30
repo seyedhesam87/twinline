@@ -96,3 +96,21 @@
 "TwinLine is locked" = "TwinLine قفل است";
 "Unlock" = "باز کردن قفل";
 "Search messages" = "جستجوی پیام‌ها";
+
+"Today" = "امروز";
+"Yesterday" = "دیروز";
+"All" = "همه";
+"Missed" = "بی‌پاسخ";
+"Incoming" = "ورودی";
+"Outgoing" = "خروجی";
+"Filter" = "فیلتر";
+"No missed calls" = "تماس بی‌پاسخی نیست";
+"Call" = "تماس";
+"%lld contacts" = "%lld مخاطب";
+"Display" = "نمایش";
+"Message text size" = "اندازه متن پیام‌ها";
+"Small" = "کوچک";
+"Normal" = "معمولی";
+"Large" = "بزرگ";
+"Colorful contact avatars" = "آواتار رنگی مخاطبین";
+"Show day dividers in chats" = "نمایش جداکننده روز در گفتگوها";

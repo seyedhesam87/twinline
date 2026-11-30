@@ -3,25 +3,62 @@ import SwiftUI
 struct CallsView: View {
     @Environment(AppModel.self) private var model
     @State private var showDialer = false
+    @State private var onlyMissed = false
+
+    private var shown: [CallRecord] {
+        onlyMissed ? model.calls.filter(\.missed) : model.calls
+    }
+
+    private struct DayGroup: Identifiable {
+        let day: Date
+        let items: [CallRecord]
+        var id: Date { day }
+    }
+
+    private var days: [DayGroup] {
+        let cal = Calendar.current
+        let groups = Dictionary(grouping: shown) { cal.startOfDay(for: $0.date) }
+        return groups.keys.sorted(by: >).map { DayGroup(day: $0, items: (groups[$0] ?? []).sorted { $0.ts > $1.ts }) }
+    }
 
     var body: some View {
         NavigationStack {
             Group {
                 if model.calls.isEmpty {
-                    ContentUnavailableView(
-                        "No calls yet",
-                        systemImage: "phone",
-                        description: Text("Calls on the other phone show up here.")
+                    EmptyState(
+                        icon: "phone.fill",
+                        title: "No calls yet",
+                        text: "Calls on the other phone show up here."
                     )
                 } else {
-                    List(model.calls) { call in
-                        CallRow(call: call)
+                    ScrollView {
+                        LazyVStack(spacing: 10) {
+                            Picker("Filter", selection: $onlyMissed.animation(.smooth)) {
+                                Text("All").tag(false)
+                                Text("Missed").tag(true)
+                            }
+                            .pickerStyle(.segmented)
+                            .padding(.bottom, 4)
+
+                            if shown.isEmpty {
+                                Text("No missed calls")
+                                    .foregroundStyle(.secondary)
+                                    .padding(.top, 40)
+                            }
+                            ForEach(days) { group in
+                                SectionLabel(text: dayTitle(group.day))
+                                ForEach(group.items) { call in
+                                    CallRow(call: call)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 24)
                     }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .animation(.smooth, value: model.calls.map(\.id))
+                    .animation(.smooth, value: shown.map(\.id))
                 }
             }
+            .background { AppBackground() }
             .animation(.smooth, value: model.calls.isEmpty)
             .navigationTitle("Calls")
             .toolbar {
@@ -45,23 +82,40 @@ struct CallRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
-                .foregroundStyle(call.missed ? Color.red : Color.secondary)
-                .frame(width: 24)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 42, height: 42)
+                .background(tint.opacity(0.15), in: Circle())
+
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
+                    .font(.headline)
                     .foregroundStyle(call.missed ? Color.red : Color.primary)
-                Text(shortDate(call.date))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            if !call.number.isEmpty {
-                Button { model.dial(call.number) } label: {
-                    Image(systemName: "phone.fill")
+                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(kind)
+                    Text("·")
+                    Text(call.date.formatted(date: .omitted, time: .shortened))
                 }
-                .buttonStyle(.borderless)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                if showsNumber {
+                    Text(call.number)
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            Spacer(minLength: 0)
+            if !call.number.isEmpty {
+                RoundAction(icon: "phone.fill", filled: true) { model.dial(call.number) }
             }
         }
+        .rowCard()
+    }
+
+    private var showsNumber: Bool {
+        if let name = call.name, !name.isEmpty { return !call.number.isEmpty }
+        return false
     }
 
     private var title: String {
@@ -70,9 +124,19 @@ struct CallRow: View {
         return String(localized: "Unknown")
     }
 
+    private var kind: LocalizedStringKey {
+        if call.missed { return "Missed" }
+        return call.incoming ? "Incoming" : "Outgoing"
+    }
+
+    private var tint: Color {
+        if call.missed { return .red }
+        return call.incoming ? AppTheme.shared.accent : .secondary
+    }
+
     private var icon: String {
-        if call.missed || call.incoming { return "phone.arrow.down.left" }
-        return "phone.arrow.up.right"
+        if call.missed { return "phone.arrow.down.left" }
+        return call.incoming ? "phone.arrow.down.left" : "phone.arrow.up.right"
     }
 }
 
@@ -138,6 +202,8 @@ struct DialerView: View {
             Spacer(minLength: 0)
         }
         .padding(.top, 24)
+        .background { AppBackground() }
+        .presentationDragIndicator(.visible)
     }
 }
 
