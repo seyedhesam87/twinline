@@ -3,6 +3,7 @@ import Observation
 import UIKit
 import ActivityKit
 import AVFoundation
+import AudioToolbox
 
 struct CallInfo: Equatable {
     var title: String
@@ -24,6 +25,18 @@ private struct LastCode {
     var code: String
     var from: String
     var at: Date
+}
+
+/// Everything the hub, the stats sheet and the island need at a glance.
+struct HubSnapshot {
+    var unread: Int
+    var conversations: Int
+    var codesToday: Int
+    var callsToday: Int
+    var missedToday: Int
+    var starred: Int
+    var notes: Int
+    var scheduled: Int
 }
 
 /// Single source of truth for the UI. Everything here runs on the main thread:
@@ -67,6 +80,63 @@ final class AppModel {
     var audioStats = "-"
     var audioWhy = "-"
 
+    // MARK: New in 0.2
+
+    /// Private notes the user keeps about people.
+    var notes: [Note] = []
+    /// When the phones connected and dropped.
+    var linkLog: [LinkEvent] = []
+    /// Texts waiting for their time.
+    var scheduled: [ScheduledMessage] = []
+    /// Senders whose texts are kept quiet (still stored, never announced).
+    var blocked: [String] = []
+    /// One-tap replies shown above the keyboard.
+    var quickReplies: [String] = [
+        String(localized: "On my way"),
+        String(localized: "Call me"),
+        String(localized: "I'll call you later"),
+        String(localized: "Thanks!"),
+        String(localized: "Yes"),
+        String(localized: "No"),
+    ]
+    /// The thread a notification asked us to open, and whether to focus the field.
+    var pendingOpenThread: String?
+    var pendingReplyFocus = false
+    /// A code the user copied from a notification, shown as a toast.
+    var toast: String?
+    /// When the current link came up, for the "connected for" label.
+    var linkedSince: Date?
+    /// Set while the user searches inside the app.
+    var searchTick = 0
+    var islandUnread = true
+    var islandTicker = true
+    var islandCodes = true
+    var islandLink = true
+    var islandQuality = true
+    var islandScheduled = true
+    var islandUnreadCount = true
+    var islandShowCodeDigits = 0
+    /// 0 = full code, 1 = last four, 2 = hidden
+    var codeMask = 0
+    var quietHoursEnabled = false
+    var quietFrom = 23
+    var quietTo = 7
+    /// Keep every text but the newest N per conversation (0 = keep all).
+    var historyLimit = 0
+    var notifyOnLinkLost = true
+    var autoReadOnOpen = true
+    /// A soft chime when a code arrives while the app is open.
+    var codeChime = true
+    /// Show the newest text in the island ticker.
+    /// Last time a code arrived, to throttle the chime.
+    @ObservationIgnored private var lastChime = Date.distantPast
+    @ObservationIgnored private var quietTimer: Timer?
+    @ObservationIgnored private var scheduledTimer: Timer?
+    @ObservationIgnored private var unreadSeen: Set<String> = []
+    /// The conversation that is on screen, used to mark texts read as they arrive.
+    var openThread: String?
+    @ObservationIgnored private var toastWork: DispatchWorkItem?
+
     @ObservationIgnored private let ble = BLEClient()
     @ObservationIgnored private let callManager = CallManager()
     @ObservationIgnored private let notifier = Notifier()
@@ -92,20 +162,57 @@ final class AppModel {
         contacts = snapshot.contacts
         sims = snapshot.sims
         calls = snapshot.calls
+        notes = snapshot.notes
+        linkLog = snapshot.linkLog
+        scheduled = snapshot.scheduled
+        blocked = snapshot.blocked
+        if !snapshot.quickReplies.isEmpty { quickReplies = snapshot.quickReplies }
         defaultSim = UserDefaults.standard.object(forKey: "defaultSim") as? Int ?? -1
         liveActivityEnabled = UserDefaults.standard.object(forKey: "liveActivity") as? Bool ?? true
         for key in ["Battery", "Signal", "Carrier", "Device", "Call", "Code"] {
             let value = UserDefaults.standard.object(forKey: "island" + key) as? Bool ?? true
             setIsland(key, value, save: false)
         }
+        for key in ["Unread", "Ticker", "Codes", "Link", "Quality", "Scheduled", "UnreadCount"] {
+            let value = UserDefaults.standard.object(forKey: "island" + key) as? Bool ?? true
+            setIsland(key, value, save: false)
+        }
+        codeMask = UserDefaults.standard.object(forKey: "codeMask") as? Int ?? 0
+        quietHoursEnabled = UserDefaults.standard.bool(forKey: "quietHours")
+        quietFrom = UserDefaults.standard.object(forKey: "quietFrom") as? Int ?? 23
+        quietTo = UserDefaults.standard.object(forKey: "quietTo") as? Int ?? 7
+        historyLimit = UserDefaults.standard.object(forKey: "historyLimit") as? Int ?? 0
+        notifyOnLinkLost = UserDefaults.standard.object(forKey: "notifyLinkLost") as? Bool ?? true
+        autoReadOnOpen = UserDefaults.standard.object(forKey: "autoRead") as? Bool ?? true
+        codeChime = UserDefaults.standard.object(forKey: "codeChime") as? Bool ?? true
         callAudioEnabled = UserDefaults.standard.object(forKey: "callAudio") as? Bool ?? true
         androidSpeaker = UserDefaults.standard.object(forKey: "androidSpeaker") as? Bool ?? true
         pairing = PairingStore.load()
         rebuildContactIndex()
         notifier.setup()
+        wireNotifier()
         wireCalls()
         wireBLE()
+        startScheduler()
         if let pairing { ble.start(pairing: pairing) }
+    }
+
+    private func wireNotifier() {
+        notifier.onOpenThread = { [weak self] thread in
+            self?.pendingReplyFocus = false
+            self?.pendingOpenThread = thread
+        }
+        notifier.onReplyThread = { [weak self] thread in
+            self?.pendingReplyFocus = true
+            self?.pendingOpenThread = thread
+        }
+        notifier.onCopyCode = { [weak self] code in
+            self?.toast = String(format: String(localized: "Code copied: %@"), code)
+            self?.clearToastSoon()
+        }
+        notifier.onCallBack = { [weak self] number in
+            self?.dial(number)
+        }
     }
 
     // MARK: Wiring
@@ -115,10 +222,23 @@ final class AppModel {
             guard let self else { return }
             let wasLinked = self.link == .linked
             self.link = state
+            if state == .bluetoothOff || state == .unauthorized {
+                self.refreshActivity()
+            }
             if wasLinked != (state == .linked) {
+                if state == .linked {
+                    self.linkedSince = Date()
+                    self.logLink("linked", detail: self.androidName ?? self.pairing?.androidName)
+                } else if wasLinked {
+                    self.linkedSince = nil
+                    self.logLink("lost")
+                    if self.notifyOnLinkLost {
+                        self.notifier.notifyLinkLost(device: self.androidName ?? self.pairing?.androidName ?? "Android")
+                    }
+                }
                 self.refreshActivity()
                 if self.isForeground {
-                    UINotificationFeedbackGenerator().notificationOccurred(state == .linked ? .success : .warning)
+                    if state == .linked { AppTheme.shared.success() } else { AppTheme.shared.warning() }
                 }
             }
         }
@@ -149,12 +269,19 @@ final class AppModel {
     func appBecameActive() {
         isForeground = true
         if callAudioEnabled { requestMicrophone() }
+        // A call that is still open after a relaunch is over: clear it before the island updates.
+        if callInfo != nil, activeCall == nil { callInfo = nil }
         refreshActivity()
         if link == .linked { syncSms() }
+        runScheduledIfDue()
+        refreshBadge()
     }
 
     func appLeftForeground() {
         isForeground = false
+        // The thread that was on screen is no longer open.
+        openThread = nil
+        refreshBadge()
     }
 
     // MARK: Pairing
@@ -184,6 +311,11 @@ final class AppModel {
         sims = []
         calls = []
         failedMessageIDs = []
+        notes = []
+        linkLog = []
+        scheduled = []
+        blocked = []
+        linkedSince = nil
         contactIndex = [:]
         activeCall = nil
         lastCode = nil
@@ -212,12 +344,62 @@ final class AppModel {
         case "Carrier": islandCarrier = on
         case "Device": islandDevice = on
         case "Call": islandCall = on
+        case "Unread": islandUnread = on
+        case "Ticker": islandTicker = on
+        case "Codes": islandCodes = on
+        case "Link": islandLink = on
+        case "Quality": islandQuality = on
+        case "Scheduled": islandScheduled = on
+        case "UnreadCount": islandUnreadCount = on
         default: islandCode = on
         }
         if save {
             UserDefaults.standard.set(on, forKey: "island" + key)
             refreshActivity()
         }
+    }
+
+    func setCodeMask(_ value: Int) {
+        codeMask = value
+        UserDefaults.standard.set(value, forKey: "codeMask")
+        refreshActivity()
+    }
+
+    func setQuietHours(enabled: Bool, from: Int? = nil, to: Int? = nil) {
+        quietHoursEnabled = enabled
+        if let from { quietFrom = from }
+        if let to { quietTo = to }
+        UserDefaults.standard.set(enabled, forKey: "quietHours")
+        UserDefaults.standard.set(quietFrom, forKey: "quietFrom")
+        UserDefaults.standard.set(quietTo, forKey: "quietTo")
+    }
+
+    func setHistoryLimit(_ limit: Int) {
+        historyLimit = limit
+        UserDefaults.standard.set(limit, forKey: "historyLimit")
+        trimHistory()
+        scheduleSave()
+    }
+
+    func setNotifyOnLinkLost(_ on: Bool) {
+        notifyOnLinkLost = on
+        UserDefaults.standard.set(on, forKey: "notifyLinkLost")
+    }
+
+    func setAutoReadOnOpen(_ on: Bool) {
+        autoReadOnOpen = on
+        UserDefaults.standard.set(on, forKey: "autoRead")
+    }
+
+    func setCodeChime(_ on: Bool) {
+        codeChime = on
+        UserDefaults.standard.set(on, forKey: "codeChime")
+    }
+
+    /// A short burst for the hub's refresh button.
+    func refreshNow() {
+        AppTheme.shared.tap(.medium)
+        syncAll()
     }
 
     func setCallAudioEnabled(_ on: Bool) {
@@ -308,12 +490,16 @@ final class AppModel {
 
     private func handleLinked(_ name: String?) {
         if let name { androidName = name }
+        if linkedSince == nil { linkedSince = Date() }
         refreshActivity()
         syncAll()
+        runScheduledIfDue()
     }
 
     private func handleUnlinked() {
-        callInfo = nil
+        // The Android phone keeps the call going; only our own dialling screen goes away.
+        if callInfo?.state == "dialing" { callInfo = nil }
+        if callInfo?.state == "ringing" { callInfo = nil }
         if activeCall != nil {
             activeCall = nil
             pendingDial = nil
@@ -373,30 +559,47 @@ final class AppModel {
 
     private func addMessages(_ new: [Sms], live: Bool) {
         var added: [Sms] = []
-        for sms in new where !isDuplicate(sms) {
+        for var sms in new where !isDuplicate(sms) {
+            // A text in a conversation the user archived stays archived, and one that
+            // comes in while the thread is open is already read.
+            if let archived = messages.first(where: { Self.key(for: $0.addr) == Self.key(for: sms.addr) })?.archived {
+                sms.archived = archived
+            }
+            sms.read = !sms.incoming || (isForeground && autoReadOnOpen && openThread == Self.key(for: sms.addr))
             messages.append(sms)
             added.append(sms)
         }
         guard !added.isEmpty else { return }
         messages.sort { $0.ts < $1.ts }
-        if messages.count > 5000 { messages.removeFirst(messages.count - 5000) }
+        trimHistory()
         scheduleSave()
+        refreshBadge()
 
         guard live else { return }
         var alert: (title: String, body: String)?
         for sms in added where sms.incoming {
             let who = sms.name ?? name(for: sms.addr) ?? sms.addr
-            notifier.notify(
-                title: who,
-                body: AppTheme.shared.hidePreviews ? String(localized: "New message") : sms.body,
-                code: sms.otp
-            )
+            let quiet = isQuietNow() || blocked.contains(Self.key(for: sms.addr))
+            if !quiet {
+                notifier.notifyMessage(
+                    title: who,
+                    body: sms.body,
+                    thread: Self.key(for: sms.addr),
+                    code: sms.otp,
+                    previewHidden: AppTheme.shared.hidePreviews
+                )
+            }
             if isForeground {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                AppTheme.shared.tap(sms.otp == nil ? .light : .medium)
             }
             if let code = sms.otp {
                 lastCode = LastCode(code: code, from: who, at: Date())
-                if AppTheme.shared.autoCopyCode && isForeground { UIPasteboard.general.string = code }
+                if AppTheme.shared.autoCopyCode && isForeground {
+                    UIPasteboard.general.string = code
+                    toast = String(format: String(localized: "Code copied: %@"), code)
+                    clearToastSoon()
+                }
+                if codeChime { chime() }
                 alert = (title: who, body: code)
             }
         }
@@ -406,7 +609,52 @@ final class AppModel {
             DispatchQueue.main.asyncAfter(deadline: .now() + 605) { [weak self] in
                 self?.refreshActivity()
             }
+        } else {
+            refreshActivity()
         }
+    }
+
+    /// A very short system sound for a code that arrives while the app is open.
+    private func chime() {
+        guard Date().timeIntervalSince(lastChime) > 2 else { return }
+        lastChime = Date()
+        AudioServicesPlaySystemSound(1057)
+    }
+
+    /// Quiet hours: no banners, no sounds. The texts are still stored.
+    private func isQuietNow() -> Bool {
+        guard quietHoursEnabled else { return false }
+        let hour = Calendar.current.component(.hour, from: Date())
+        if quietFrom <= quietTo { return hour >= quietFrom && hour < quietTo }
+        return hour >= quietFrom || hour < quietTo
+    }
+
+    func clearToastSoon() {
+        toastWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            withAnimation(.smooth) { self?.toast = nil }
+        }
+        toastWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4, execute: work)
+    }
+
+    /// Keeps the newest `historyLimit` texts per conversation when the user asked for a limit.
+    private func trimHistory() {
+        guard historyLimit > 0 else {
+            if messages.count > 5000 { messages.removeFirst(messages.count - 5000) }
+            return
+        }
+        var counts: [String: Int] = [:]
+        var keep: [Sms] = []
+        for sms in messages.reversed() {
+            let key = Self.key(for: sms.addr)
+            let n = counts[key, default: 0]
+            if n < historyLimit || sms.starred {
+                keep.append(sms)
+                counts[key] = n + 1
+            }
+        }
+        messages = keep.reversed()
     }
 
     /// A text can arrive twice: once live and once from the history sync. Only a live and a
@@ -419,12 +667,29 @@ final class AppModel {
         let key = Self.key(for: sms.addr)
         return messages.contains { other in
             if other.id == sms.id { return true }
-            return synthetic(other.id) != isSynthetic
-                && Self.key(for: other.addr) == key
-                && other.body == sms.body
-                && other.incoming == sms.incoming
-                && abs(other.ts - sms.ts) < 300_000
+            guard synthetic(other.id) != isSynthetic,
+                  Self.key(for: other.addr) == key,
+                  other.body == sms.body,
+                  other.incoming == sms.incoming,
+                  abs(other.ts - sms.ts) < 300_000
+            else { return false }
+            // The history copy wins: it carries the real database id, so the next sync
+            // does not bring the same text a third time.
+            if isSynthetic, !synthetic(other.id) {
+                adopt(other, flagsFrom: sms)
+            }
+            return true
         }
+    }
+
+    /// Replaces the synthetic copy of a text with the history copy, keeping the user's flags.
+    private func adopt(_ history: Sms, flagsFrom live: Sms) {
+        guard let index = messages.firstIndex(where: { $0.id == history.id }) else { return }
+        var copy = history
+        copy.starred = live.starred || history.starred
+        copy.read = live.read && history.read
+        copy.archived = live.archived || history.archived
+        messages[index] = copy
     }
 
     private func handleStatus(_ message: [String: Any]) {
@@ -503,10 +768,15 @@ final class AppModel {
                     name: call.name,
                     ts: call.ts,
                     incoming: call.incoming,
-                    missed: call.incoming && !call.answered
+                    missed: call.incoming && !call.answered,
+                    seconds: call.connectedAt.map { Int(Date().timeIntervalSince($0)) }
                 )
                 calls.insert(record, at: 0)
                 if calls.count > 500 { calls.removeLast(calls.count - 500) }
+                if record.missed {
+                    let who = record.name ?? record.number
+                    notifier.notifyMissedCall(name: who, number: record.number, thread: Self.key(for: record.number))
+                }
                 scheduleSave()
             }
             activeCall = nil
@@ -611,6 +881,277 @@ final class AppModel {
             .sorted { $0.last.ts > $1.last.ts }
     }
 
+    /// Conversations the user archived are kept out of the list until they are restored.
+    func activeConversations() -> [Conversation] {
+        conversations().filter { !$0.archived }
+    }
+
+    func archivedConversations() -> [Conversation] {
+        conversations().filter(\.archived)
+    }
+
+    /// Every text that matches a search, newest first, with the conversation title.
+    func search(_ query: String) -> [Sms] {
+        let text = query.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return [] }
+        let digits = Self.cleanNumber(text)
+        return messages.reversed().filter { sms in
+            sms.body.localizedCaseInsensitiveContains(text)
+                || (sms.name ?? "").localizedCaseInsensitiveContains(text)
+                || (sms.otp ?? "") == text
+                || (!digits.isEmpty && Self.cleanNumber(sms.addr).contains(digits))
+        }
+    }
+
+    func starredMessages() -> [Sms] {
+        messages.reversed().filter(\.starred)
+    }
+
+    func notes(for key: String) -> [Note] {
+        notes.filter { $0.key == key }.sorted { $0.updated > $1.updated }
+    }
+
+    /// Unread texts across every conversation the user has not archived.
+    var unreadTotal: Int {
+        messages.filter { $0.incoming && !$0.read && !$0.archived }.count
+    }
+
+    /// The newest text that is still unread, for the island ticker.
+    var newestUnread: Sms? {
+        messages.last { $0.incoming && !$0.read && !$0.archived }
+    }
+
+    func markRead(_ key: String) {
+        var changed = false
+        for i in messages.indices where Self.key(for: messages[i].addr) == key && messages[i].incoming && !messages[i].read {
+            messages[i].read = true
+            changed = true
+        }
+        guard changed else { return }
+        scheduleSave()
+        refreshBadge()
+        refreshActivity()
+    }
+
+    func markAllRead() {
+        for i in messages.indices where !messages[i].read { messages[i].read = true }
+        scheduleSave()
+        refreshBadge()
+        refreshActivity()
+    }
+
+    func setStarred(_ sms: Sms, _ on: Bool) {
+        guard let index = messages.firstIndex(where: { $0.id == sms.id }) else { return }
+        messages[index].starred = on
+        scheduleSave()
+        AppTheme.shared.selection()
+    }
+
+    func setArchived(_ key: String, _ on: Bool) {
+        for i in messages.indices where Self.key(for: messages[i].addr) == key {
+            messages[i].archived = on
+        }
+        scheduleSave()
+        AppTheme.shared.tap()
+    }
+
+    func deleteConversation(_ key: String) {
+        messages.removeAll { Self.key(for: $0.addr) == key }
+        scheduleSave()
+        refreshBadge()
+        refreshActivity()
+        AppTheme.shared.warning()
+    }
+
+    func deleteMessage(_ sms: Sms) {
+        messages.removeAll { $0.id == sms.id }
+        scheduleSave()
+        refreshBadge()
+    }
+
+    /// Keeps the app icon badge equal to the unread count.
+    func refreshBadge() {
+        let count = unreadTotal
+        UNUserNotificationCenter.current().setBadgeCount(count) { _ in }
+    }
+
+    // MARK: Notes
+
+    func saveNote(key: String, title: String, body: String, id: UUID?) {
+        let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            if let id { notes.removeAll { $0.id == id } }
+            scheduleSave()
+            return
+        }
+        if let id, let index = notes.firstIndex(where: { $0.id == id }) {
+            notes[index].body = text
+            notes[index].title = title
+            notes[index].updated = Date()
+        } else {
+            notes.insert(Note(key: key, title: title, body: text, updated: Date()), at: 0)
+        }
+        scheduleSave()
+        AppTheme.shared.success()
+    }
+
+    func deleteNote(_ note: Note) {
+        notes.removeAll { $0.id == note.id }
+        scheduleSave()
+    }
+
+    // MARK: Blocking
+
+    func isBlocked(_ addr: String) -> Bool { blocked.contains(Self.key(for: addr)) }
+
+    func setBlocked(_ addr: String, _ on: Bool) {
+        let key = Self.key(for: addr)
+        if on {
+            if !blocked.contains(key) { blocked.append(key) }
+        } else {
+            blocked.removeAll { $0 == key }
+        }
+        scheduleSave()
+        AppTheme.shared.tap()
+    }
+
+    // MARK: Quick replies
+
+    func saveQuickReplies(_ items: [String]) {
+        let clean = items.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        quickReplies = Array(clean.prefix(8))
+        scheduleSave()
+    }
+
+    // MARK: Scheduled texts
+
+    func scheduleSms(to addr: String, body: String, sub: Int, at date: Date) {
+        let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        scheduled.append(ScheduledMessage(addr: addr, body: text, sub: sub, due: date))
+        scheduled.sort { $0.due < $1.due }
+        scheduleSave()
+        AppTheme.shared.success()
+        refreshActivity()
+    }
+
+    func cancelScheduled(_ item: ScheduledMessage) {
+        scheduled.removeAll { $0.id == item.id }
+        scheduleSave()
+        refreshActivity()
+    }
+
+    private func startScheduler() {
+        scheduledTimer?.invalidate()
+        scheduledTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
+            self?.runScheduledIfDue()
+        }
+    }
+
+    /// Sends every scheduled text whose time has come, but only while the phones are linked.
+    func runScheduledIfDue() {
+        guard link == .linked, !scheduled.isEmpty else { return }
+        let due = scheduled.filter { $0.due <= Date() }
+        guard !due.isEmpty else { return }
+        for item in due {
+            sendSms(to: item.addr, body: item.body, sub: item.sub)
+            scheduled.removeAll { $0.id == item.id }
+        }
+        scheduleSave()
+        refreshActivity()
+    }
+
+    // MARK: Link journal
+
+    private func logLink(_ kind: String, detail: String? = nil) {
+        linkLog.insert(LinkEvent(date: Date(), kind: kind, detail: detail), at: 0)
+        if linkLog.count > 300 { linkLog.removeLast(linkLog.count - 300) }
+        scheduleSave()
+    }
+
+    /// How long the current link has been up, for Settings and the island.
+    var linkUptime: TimeInterval? {
+        guard link == .linked, let linkedSince else { return nil }
+        return Date().timeIntervalSince(linkedSince)
+    }
+
+    // MARK: Stats
+
+    func stats() -> HubSnapshot {
+        let cal = Calendar.current
+        let today = messages.filter { cal.isDateInToday($0.date) }
+        let callsToday = calls.filter { cal.isDateInToday($0.date) }
+        return HubSnapshot(
+            unread: unreadTotal,
+            conversations: activeConversations().count,
+            codesToday: today.filter { $0.otp != nil }.count,
+            callsToday: callsToday.count,
+            missedToday: callsToday.filter(\.missed).count,
+            starred: messages.filter(\.starred).count,
+            notes: notes.count,
+            scheduled: scheduled.count
+        )
+    }
+
+    /// Messages per day for the last seven days, oldest first.
+    func weeklyVolume() -> [(Date, Int)] {
+        let cal = Calendar.current
+        return (0..<7).reversed().compactMap { offset in
+            guard let day = cal.date(byAdding: .day, value: -offset, to: Date()) else { return nil }
+            let count = messages.filter { cal.isDate($0.date, inSameDayAs: day) }.count
+            return (day, count)
+        }
+    }
+
+    /// The people who wrote the most in the last 30 days.
+    func topSenders(limit: Int = 5) -> [(String, Int)] {
+        let cutoff = Date().addingTimeInterval(-30 * 86_400)
+        var counts: [String: Int] = [:]
+        for sms in messages where sms.incoming && sms.date > cutoff {
+            let key = Self.key(for: sms.addr)
+            counts[key, default: 0] += 1
+        }
+        return counts
+            .sorted { $0.value > $1.value }
+            .prefix(limit)
+            .map { (name(for: $0.key) ?? $0.key, $0.value) }
+    }
+
+    // MARK: Backup
+
+    /// Writes the whole store to a file in the app's Documents folder and returns it,
+    /// so the share sheet can hand it to Files or AirDrop.
+    func writeBackup() -> URL? {
+        guard let data = Persistence.exportData() else { return nil }
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let stamp = Date().formatted(.iso8601.year().month().day().dateSeparator(.dash))
+        let url = dir.appendingPathComponent("TwinLine-backup-\(stamp).json")
+        do {
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
+    /// Empties the local store but keeps the pairing.
+    func deleteLocalHistory() {
+        messages = []
+        calls = []
+        notes = []
+        linkLog = []
+        scheduled = []
+        Persistence.clear()
+        refreshBadge()
+        refreshActivity()
+        AppTheme.shared.warning()
+    }
+
+    var storeSize: Int64 {
+        let attrs = try? FileManager.default.attributesOfItem(atPath: Persistence.fileURL.path)
+        return (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+    }
+
     func messages(for addr: String) -> [Sms] {
         let key = Self.key(for: addr)
         return messages.filter { Self.key(for: $0.addr) == key }
@@ -648,11 +1189,16 @@ final class AppModel {
             liveActivity.end()
             return
         }
+        // Bluetooth off, permission refused: there is nothing worth an island for.
+        if link == .bluetoothOff || link == .unauthorized {
+            liveActivity.end()
+            return
+        }
 
         var code: String?
         var codeFrom: String?
         if islandCode, let last = lastCode, Date().timeIntervalSince(last.at) < 600 {
-            code = last.code
+            code = masked(last.code)
             codeFrom = last.from
         }
 
@@ -664,6 +1210,17 @@ final class AppModel {
             callState = connected ? "active" : "ringing"
             callTitle = call.name ?? call.number ?? ""
             callStart = connected ? (call.connectedAt ?? Date()) : nil
+        }
+
+        let newest = newestUnread
+        let newestWho = newest.map { $0.name ?? name(for: $0.addr) ?? $0.addr }
+        let quality: String
+        if link != .linked {
+            quality = "lost"
+        } else if let worst = simSignals.map(\.level).min(), worst <= 1 {
+            quality = "weak"
+        } else {
+            quality = "good"
         }
 
         let state = TwinLineAttributes.ContentState(
@@ -680,7 +1237,14 @@ final class AppModel {
             callTitle: callTitle,
             callStart: callStart,
             code: code,
-            codeFrom: codeFrom
+            codeFrom: codeFrom,
+            unread: islandUnread ? unreadTotal : 0,
+            lastFrom: islandTicker ? newestWho : nil,
+            lastText: (islandTicker && islandUnreadCount) ? newest?.body : nil,
+            codesWaiting: islandCodes ? codesWaiting : 0,
+            linkedSince: islandLink ? linkedSince : nil,
+            signalQuality: islandQuality ? quality : "good",
+            pendingScheduled: islandScheduled ? scheduled.count : 0
         )
         liveActivity.sync(
             state,
@@ -690,15 +1254,34 @@ final class AppModel {
         )
     }
 
+    /// Codes from the last ten minutes that are still worth showing.
+    private var codesWaiting: Int {
+        guard let last = lastCode, Date().timeIntervalSince(last.at) < 600 else { return 0 }
+        return 1
+    }
+
+    /// The user can ask the island to hide the digits of a code.
+    private func masked(_ code: String) -> String {
+        switch codeMask {
+        case 1: return String(repeating: "•", count: max(0, code.count - 4)) + code.suffix(4)
+        case 2: return String(repeating: "•", count: code.count)
+        default: return code
+        }
+    }
+
     // MARK: Persistence
 
     private func scheduleSave() {
         saveWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            Persistence.save(
-                Snapshot(sms: self.messages, contacts: self.contacts, sims: self.sims, calls: self.calls)
-            )
+            var snapshot = Snapshot(sms: self.messages, contacts: self.contacts, sims: self.sims, calls: self.calls)
+            snapshot.notes = self.notes
+            snapshot.linkLog = self.linkLog
+            snapshot.scheduled = self.scheduled
+            snapshot.blocked = self.blocked
+            snapshot.quickReplies = self.quickReplies
+            Persistence.save(snapshot)
         }
         saveWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)

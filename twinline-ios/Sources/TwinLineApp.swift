@@ -15,6 +15,11 @@ struct TwinLineApp: App {
             RootView()
                 .environment(AppModel.shared)
                 .environment(AppTheme.shared)
+                .onOpenURL { url in
+                    // The island's tap target: twinline://open goes to Messages.
+                    guard url.scheme == "twinline" else { return }
+                    AppModel.shared.refreshNow()
+                }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {

@@ -10,10 +10,19 @@ struct PairView: View {
 
     var body: some View {
         VStack(spacing: 20) {
-            Image(systemName: "link.circle.fill")
-                .font(.system(size: 56))
-                .foregroundStyle(.tint)
-                .symbolEffect(.pulse, options: .repeating)
+            ZStack {
+                Circle()
+                    .fill(AppTheme.shared.accent.opacity(0.16))
+                    .frame(width: 140, height: 140)
+                    .blur(radius: 20)
+                Image(systemName: "link.circle.fill")
+                    .font(.system(size: 56))
+                    .foregroundStyle(AppTheme.shared.accentGradient)
+                    .symbolEffect(.pulse, options: .repeating)
+                    .frame(width: 116, height: 116)
+                    .liquidGlass(in: Circle())
+            }
+            .padding(.top, 10)
             Text("Pair with your Android phone")
                 .font(.title.bold())
                 .multilineTextAlignment(.center)
@@ -32,8 +41,9 @@ struct PairView: View {
             Spacer(minLength: 0)
         }
         .padding(24)
+        .background { AppBackground() }
         .animation(.spring(duration: 0.4, bounce: 0.25), value: failed)
-        .sensoryFeedback(.error, trigger: failed) { _, new in new }
+        .sensoryFeedback(trigger: failed) { _, new in new ? .error : nil }
         .task {
             if camera == .notDetermined {
                 let granted = await AVCaptureDevice.requestAccess(for: .video)
@@ -49,7 +59,12 @@ struct PairView: View {
             QRScannerView { code in handle(code) }
                 .id(scannerID)
                 .frame(width: 300, height: 300)
-                .clipShape(RoundedRectangle(cornerRadius: 20))
+                .clipShape(RoundedRectangle(cornerRadius: AppTheme.shared.corner, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: AppTheme.shared.corner, style: .continuous)
+                        .strokeBorder(AppTheme.shared.accent.opacity(0.5), lineWidth: 2)
+                )
+                .shadow(color: AppTheme.shared.accent.opacity(0.25), radius: 20, y: 8)
         case .notDetermined:
             ProgressView()
                 .frame(width: 300, height: 300)
@@ -69,7 +84,9 @@ struct PairView: View {
     private func handle(_ code: String) {
         if model.pair(qr: code) {
             failed = false
+            AppTheme.shared.success()
         } else {
+            AppTheme.shared.warning()
             failed = true
             scannerID += 1 // restart the scanner
         }

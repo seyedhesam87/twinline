@@ -32,6 +32,23 @@ struct TwinLineAttributes: ActivityAttributes {
         /// Latest one-time code (only kept for a few minutes).
         var code: String?
         var codeFrom: String?
+
+        // MARK: New in 0.2
+
+        /// Texts that arrived while the app was away, for the little counter.
+        var unread: Int = 0
+        /// The sender of the newest text, for the ticker.
+        var lastFrom: String?
+        /// The first words of the newest text.
+        var lastText: String?
+        /// How many one-time codes are still remembered.
+        var codesWaiting: Int = 0
+        /// Seconds the link has been up, for the "connected for" label.
+        var linkedSince: Date?
+        /// "good", "weak" or "lost": drives the colour of the connection glyph.
+        var signalQuality: String = "good"
+        /// Names of texts the user scheduled, so the island can say one is waiting.
+        var pendingScheduled: Int = 0
     }
 
     var name: String

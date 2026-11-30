@@ -3,6 +3,13 @@ import SwiftUI
 struct ContactsView: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
+    @State private var sort = Sort.name
+
+    private enum Sort: String, CaseIterable, Identifiable {
+        case name, recent
+        var id: String { rawValue }
+        var title: LocalizedStringKey { self == .name ? "Name" : "Recent" }
+    }
 
     private var filtered: [Contact] {
         let text = query.trimmingCharacters(in: .whitespaces)
@@ -35,6 +42,23 @@ struct ContactsView: View {
         return keys.map { LetterGroup(key: $0, items: groups[$0] ?? []) }
     }
 
+    /// The people the user texted or called most in the last week.
+    private var frequent: [Contact] {
+        let cutoff = Date().addingTimeInterval(-7 * 86_400)
+        var counts: [String: Int] = [:]
+        for sms in model.messages where sms.date > cutoff {
+            counts[AppModel.key(for: sms.addr), default: 0] += 1
+        }
+        for call in model.calls where call.date > cutoff {
+            counts[AppModel.key(for: call.number), default: 0] += 1
+        }
+        let ranked = counts.sorted { $0.value > $1.value }.compactMap { key, _ in
+            model.contacts.first { contact in contact.nums.contains { AppModel.key(for: $0) == key } }
+        }
+        var seen = Set<Int64>()
+        return ranked.filter { seen.insert($0.id).inserted }.prefix(6).map { $0 }
+    }
+
     var body: some View {
         NavigationStack {
             Group {
@@ -49,6 +73,32 @@ struct ContactsView: View {
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 10, pinnedViews: [.sectionHeaders]) {
+                            if query.isEmpty && sort == .name && !frequent.isEmpty {
+                                Section {
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        HStack(spacing: 14) {
+                                            ForEach(frequent) { contact in
+                                                NavigationLink {
+                                                    ContactDetail(contact: contact)
+                                                } label: {
+                                                    VStack(spacing: 5) {
+                                                        Avatar(text: contact.name, size: 54)
+                                                        Text(contact.name.split(separator: " ").first.map(String.init) ?? contact.name)
+                                                            .font(.caption2.weight(.medium))
+                                                            .lineLimit(1)
+                                                            .frame(width: 62)
+                                                    }
+                                                }
+                                                .buttonStyle(RowPressStyle())
+                                            }
+                                        }
+                                        .padding(.vertical, 4)
+                                    }
+                                    .scrollClipDisabled()
+                                } header: {
+                                    LetterHeader(letter: String(localized: "Frequent"))
+                                }
+                            }
                             ForEach(sections) { section in
                                 Section {
                                     ForEach(section.items) { contact in
@@ -72,6 +122,17 @@ struct ContactsView: View {
             .background { AppBackground() }
             .searchable(text: $query, prompt: "Search")
             .navigationTitle("Contacts")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("Sort", selection: $sort) {
+                            ForEach(Sort.allCases) { Text($0.title).tag($0) }
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down")
+                    }
+                }
+            }
         }
     }
 }
@@ -134,22 +195,48 @@ struct ContactDetail: View {
     @Environment(AppModel.self) private var model
     let contact: Contact
     @State private var thread: String?
+    @State private var showNotes = false
+
+    private var key: String { AppModel.key(for: contact.nums.first ?? contact.name) }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
                 VStack(spacing: 10) {
-                    Avatar(text: contact.name, size: 104)
+                    ZStack {
+                        Circle()
+                            .fill(AppTheme.shared.accent.opacity(0.14))
+                            .frame(width: 132, height: 132)
+                            .blur(radius: 16)
+                        Avatar(text: contact.name, size: 104)
+                    }
                     Text(contact.name)
                         .font(.title2.weight(.bold))
                         .multilineTextAlignment(.center)
+                    if model.isBlocked(contact.nums.first ?? "") {
+                        Chip(text: String(localized: "Muted"), icon: "bell.slash.fill", tint: .orange)
+                    }
                 }
                 .padding(.top, 12)
 
                 if let first = contact.nums.first {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         bigAction("message.fill", "Message") { thread = first }
                         bigAction("phone.fill", "Call") { model.dial(first) }
+                        bigAction("note.text", "Notes") { showNotes = true }
+                    }
+                }
+
+                let notes = model.notes(for: key)
+                if !notes.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        SectionLabel(text: String(localized: "Notes"))
+                        ForEach(notes) { note in
+                            Text(note.body)
+                                .font(.subheadline)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .rowCard(tint: .teal)
+                        }
                     }
                 }
 
@@ -176,10 +263,16 @@ struct ContactDetail: View {
         .navigationDestination(item: $thread) { number in
             ThreadView(addr: number)
         }
+        .sheet(isPresented: $showNotes) {
+            NotesSheet(key: key, title: contact.name)
+        }
     }
 
     private func bigAction(_ icon: String, _ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            AppTheme.shared.tap()
+            action()
+        } label: {
             VStack(spacing: 6) {
                 Image(systemName: icon).font(.title3)
                 Text(title).font(.footnote.weight(.semibold))

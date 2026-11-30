@@ -4,3 +4,9 @@
 "Linked" = "متصل";
 "No service" = "بدون آنتن";
 "SIM %lld" = "سیم %lld";
+"Verification code" = "کد تأیید";
+"%lld unread" = "%lld خوانده‌نشده";
+"Code ready" = "کد آماده است";
+"Battery %lld percent" = "باتری %lld درصد";
+"Battery" = "باتری";
+"On a call" = "در حال تماس";
