@@ -63,6 +63,9 @@ final class AppModel {
     var callAudioEnabled = true
     var androidSpeaker = true
     var audioStatus = "-"
+    var androidAudioInfo = "-"
+    var audioStats = "-"
+    var audioWhy = "-"
 
     @ObservationIgnored private let ble = BLEClient()
     @ObservationIgnored private let callManager = CallManager()
@@ -71,6 +74,8 @@ final class AppModel {
     @ObservationIgnored private let callAudio = CallAudio()
     @ObservationIgnored private var audioSessionActive = false
     @ObservationIgnored private var audioOn = false
+    @ObservationIgnored private var audioTimer: Timer?
+    @ObservationIgnored private var audioFallback: DispatchWorkItem?
     @ObservationIgnored private var contactIndex: [String: String] = [:]
     @ObservationIgnored private var pendingContacts: [Contact] = []
     @ObservationIgnored private var saveWork: DispatchWorkItem?
@@ -230,7 +235,27 @@ final class AppModel {
     /// session turned on by CallKit.
     private func updateAudio() {
         let connected = activeCall.map { $0.answered || !$0.incoming } ?? false
-        let want = callAudioEnabled && link == .linked && connected && audioSessionActive
+        let micGranted = AVAudioApplication.shared.recordPermission == .granted
+        audioWhy = "setting \(callAudioEnabled ? "on" : "off"), link \(link == .linked ? "ok" : "no"), "
+            + "call \(connected ? "connected" : "not connected"), "
+            + "iOS audio \(audioSessionActive ? "active" : "not active"), "
+            + "microphone \(micGranted ? "allowed" : "NOT allowed")"
+
+        // CallKit normally switches the audio on a moment after the call connects. If it stays
+        // silent for 2 seconds, switch it on ourselves instead of staying mute.
+        audioFallback?.cancel()
+        if callAudioEnabled, link == .linked, connected, !audioSessionActive {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, !self.audioSessionActive else { return }
+                try? AVAudioSession.sharedInstance().setActive(true)
+                self.audioSessionActive = true
+                self.updateAudio()
+            }
+            audioFallback = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+        }
+
+        let want = callAudioEnabled && link == .linked && connected && audioSessionActive && micGranted
         guard want != audioOn else { return }
         audioOn = want
         if want {
@@ -238,14 +263,21 @@ final class AppModel {
                 try callAudio.start()
                 ble.send(["t": "audio", "on": true, "speaker": androidSpeaker])
                 audioStatus = "talking"
+                audioTimer?.invalidate()
+                audioTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                    guard let self else { return }
+                    self.audioStats = "heard \(self.callAudio.packetsIn) packets, sent \(self.callAudio.packetsOut)"
+                }
             } catch {
                 audioOn = false
-                audioStatus = "iPhone audio failed: \((error as NSError).code)"
+                audioStatus = "iPhone audio failed: \((error as NSError).domain) \((error as NSError).code)"
             }
         } else {
+            audioTimer?.invalidate()
             ble.send(["t": "audio", "on": false])
             callAudio.stop()
-            audioStatus = "stopped (in \(callAudio.packetsIn), out \(callAudio.packetsOut))"
+            audioStatus = "stopped"
+            audioStats = "heard \(callAudio.packetsIn) packets, sent \(callAudio.packetsOut)"
         }
     }
 
@@ -309,7 +341,7 @@ final class AppModel {
         case "status":
             handleStatus(message)
         case "audio_state":
-            audioStatus = "Android: " + ((message["info"] as? String) ?? "")
+            androidAudioInfo = (message["info"] as? String) ?? ""
         case "call":
             handleCall(message)
         case "result":

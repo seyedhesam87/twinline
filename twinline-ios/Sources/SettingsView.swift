@@ -64,6 +64,9 @@ struct SettingsView: View {
                         get: { model.androidSpeaker }, set: { model.setAndroidSpeaker($0) }))
                         .disabled(!model.callAudioEnabled)
                     LabeledContent("Call audio") { Text(model.audioStatus).font(.footnote) }
+                    Text(model.audioWhy).font(.caption).foregroundStyle(.secondary)
+                    Text(model.audioStats).font(.caption).foregroundStyle(.secondary)
+                    Text("Android: " + model.androidAudioInfo).font(.caption).foregroundStyle(.secondary)
                 } header: {
                     Text("Call audio")
                 } footer: {
